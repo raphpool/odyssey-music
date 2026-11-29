@@ -121,6 +121,118 @@ final class PreviewPlaybackTests: XCTestCase {
 		await task.value
 	}
 
+	// MARK: - Failure
+
+	func testFailureStopsTheEngineFromEveryState() async throws {
+		let setUps: [() async throws -> Started] = [
+			{ try await Self.started() }, { try await Self.playing() }, { try await Self.paused() },
+			{ try await Self.ended() },
+		]
+		for setUp in setUps {
+			let (model, engine, task) = try await setUp()
+			let before = engine.commands
+			engine.emit(.failed)
+			await Self.waitUntil { model.state == .failed }
+			XCTAssertEqual(engine.commands, before + ["stop"])
+			await task.value
+		}
+	}
+
+	func testToggleDoesNothingAfterFailure() async throws {
+		let (model, engine, task) = try await Self.started()
+		engine.emit(.failed)
+		await Self.waitUntil { model.state == .failed }
+		model.toggle()
+		XCTAssertEqual(model.state, .failed)
+		XCTAssertEqual(engine.commands, ["load \(url)", "stop"])
+		await task.value
+	}
+
+	func testReadyToPlayAfterFailureIsIgnored() async throws {
+		let (model, engine, task) = try await Self.started()
+		engine.emit(.failed)
+		await Self.waitUntil { model.state == .failed }
+		// A failure ends the loop: `start()` returns and nothing the engine emits afterwards counts.
+		await task.value
+		engine.emit(.readyToPlay)
+		XCTAssertEqual(model.state, .failed)
+		XCTAssertEqual(engine.commands, ["load \(url)", "stop"])
+	}
+
+	// MARK: - Scene
+
+	func testSceneInactivePausesWhilePlaying() async throws {
+		let (model, engine, task) = try await Self.playing()
+		model.sceneBecameInactive()
+		XCTAssertEqual(model.state, .paused)
+		XCTAssertEqual(engine.commands, ["load \(url)", "play", "pause"])
+		await Self.finish(task)
+	}
+
+	func testSceneInactiveWhileLoadingCancelsTheAutoplay() async throws {
+		let (model, engine, task) = try await Self.started()
+		model.sceneBecameInactive()
+		XCTAssertEqual(model.state, .loading)
+		engine.emit(.readyToPlay)
+		await Self.waitUntil { model.state == .paused }
+		XCTAssertEqual(engine.commands, ["load \(url)"])
+		await Self.finish(task)
+	}
+
+	func testSceneInactiveWhilePausedChangesNothing() async throws {
+		let (model, engine, task) = try await Self.paused()
+		model.sceneBecameInactive()
+		XCTAssertEqual(model.state, .paused)
+		XCTAssertEqual(engine.commands, ["load \(url)"])
+		await Self.finish(task)
+	}
+
+	// MARK: - stop and cancellation
+
+	func testStopReleasesTheEngineAndEndsTheLoop() async throws {
+		let (model, engine, task) = try await Self.playing()
+		model.stop()
+		XCTAssertEqual(model.state, .idle)
+		XCTAssertEqual(engine.commands.last, "stop")
+		// The fake never finishes its stream: `start()` must return because of `stop()` alone.
+		await task.value
+	}
+
+	func testReadyToPlayAfterStopIsIgnored() async throws {
+		let (model, engine, task) = try await Self.started()
+		model.stop()
+		await task.value
+		engine.emit(.readyToPlay)
+		XCTAssertEqual(model.state, .idle)
+		XCTAssertEqual(engine.commands, ["load \(url)", "stop"])
+	}
+
+	func testStopTwiceSendsOneCommand() async throws {
+		let (model, engine, task) = try await Self.started()
+		model.stop()
+		model.stop()
+		await task.value
+		XCTAssertEqual(engine.commands.filter { $0 == "stop" }.count, 1)
+	}
+
+	func testStopAfterFailureDoesNotStopTheEngineAgain() async throws {
+		let (model, engine, task) = try await Self.started()
+		engine.emit(.failed)
+		await Self.waitUntil { model.state == .failed }
+		model.stop()
+		await task.value
+		XCTAssertEqual(engine.commands.filter { $0 == "stop" }.count, 1)
+	}
+
+	func testCancellingTheStartTaskStopsTheEngine() async throws {
+		let (model, engine, task) = try await Self.started()
+		task.cancel()
+		await task.value
+		await Self.waitUntil { engine.commands.last == "stop" }
+		XCTAssertEqual(engine.commands, ["load \(url)", "stop"])
+		XCTAssertEqual(model.state, .idle)
+	}
+
 	// MARK: - Labels
 
 	func testControlLabels() {
@@ -183,6 +295,20 @@ final class PreviewPlaybackTests: XCTestCase {
 		let fixture = try await Self.started()
 		fixture.1.emit(.readyToPlay)
 		await waitUntil { fixture.0.state == .playing }
+		return fixture
+	}
+
+	private static func paused() async throws -> Started {
+		let fixture = try await Self.started(autoplay: false)
+		fixture.1.emit(.readyToPlay)
+		await waitUntil { fixture.0.state == .paused }
+		return fixture
+	}
+
+	private static func ended() async throws -> Started {
+		let fixture = try await Self.playing()
+		fixture.1.emit(.didPlayToEnd)
+		await waitUntil { fixture.0.state == .ended }
 		return fixture
 	}
 
