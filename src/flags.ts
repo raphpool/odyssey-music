@@ -46,3 +46,18 @@ export function onDemandImagesEnabled(): boolean {
 	const raw = process.env.ODYSSEY_ON_DEMAND_IMAGES?.trim().toLowerCase();
 	return raw !== "0" && raw !== "false";
 }
+
+/**
+ * Whether GET /mobile/v1/nodes/:slug/links resolves and serves the 30-second preview of the iOS player
+ * (plan player-audio-preview, TRA-852). On by default. `ODYSSEY_PREVIEWS=0` (or `false`) is the kill switch:
+ * it takes effect at the next request, with no restart -- no iTunes call, no read of the album's artist, and
+ * `preview: null` even for a preview already held by the `cache/links/` sidecar, which is left untouched.
+ * The links themselves do not depend on it. The route answers with `Cache-Control: private, max-age=86400`, so a
+ * client that already holds a /links response keeps the preview in it until that copy expires (up to 24 h).
+ *
+ * A function, not a constant, for the same reason as scopedReleaseSlugsEnabled: read at each call.
+ */
+export function previewsEnabled(): boolean {
+	const raw = process.env.ODYSSEY_PREVIEWS?.trim().toLowerCase();
+	return raw !== "0" && raw !== "false";
+}

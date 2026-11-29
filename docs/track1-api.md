@@ -174,6 +174,57 @@ français **et** que `l10n.fr` a un `teaser` et un `article` non vides ; sinon, 
 du premier niveau. Un fait absent de `l10n.fr.facts` s'affiche en anglais. Un client qui ignore
 `l10n` reste correct.
 
+## Liens d'écoute et extrait (TRA-852)
+
+`GET /mobile/v1/nodes/:id/links` sert les pages d'écoute d'une fiche et, en plus, un extrait audio de
+30 secondes pour le lecteur. `preview` est un champ additif : toujours présent, `null` quand il n'y a rien
+à jouer.
+
+```json
+{
+	"slug": "track:windowlicker--aphex-twin",
+	"spotify": null,
+	"apple": "https://music.apple.com/us/album/windowlicker/281953326?i=281953327",
+	"sources": { "apple": "itunes" },
+	"resolvedAt": "2026-11-28T10:00:00.000Z",
+	"preview": {
+		"url": "https://audio-ssl.itunes.apple.com/…/x.m4a",
+		"apple_url": "https://music.apple.com/us/album/windowlicker/281953326?i=281953327",
+		"track_name": "Windowlicker",
+		"source": "itunes"
+	}
+}
+```
+
+- **Présence** : `preview` est toujours présent (jamais une clé absente). Il vaut `null` sans extrait, quand
+  les extraits sont désactivés, pour un genre ou un label, ou quand l'extrait stocké ne passe pas la
+  validation. Un extrait invalide n'enlève jamais les liens : `spotify`, `apple` et `sources` sont servis
+  comme avant.
+- **Clés** : `url`, `apple_url`, `track_name`, `source` (`"itunes"` pour l'instant), et rien d'autre. Le choix
+  de la piste et l'horodatage de résolution restent côté serveur. Les clés de `preview` sont en snake_case,
+  `resolvedAt` reste en camelCase (historique ; le client iOS décode les deux).
+- **Hôtes acceptés**, vérifiés à chaque réponse, quel que soit le contenu du cache :
+  - `url` : https, sans identifiants ni port, sur un **sous-domaine strict** de `itunes.apple.com` ou de
+    `mzstatic.com` (le domaine nu est refusé). Chaque étiquette du nom d'hôte ne contient que des lettres
+    ASCII, des chiffres et des tirets, et aucune n'est en punycode (`xn--`) : c'est la règle du client iOS, le
+    serveur ne sert pas une URL que l'app refuserait ;
+  - `apple_url` : https sur `music.apple.com` exactement ;
+  - `track_name` : texte non vide, sans espaces en tête ni en queue.
+- **Provenance par type** : un morceau est joué par son propre extrait ; un album, par une piste notable de son
+  premier artiste crédité, à défaut par sa première piste ; un artiste, par un titre crédité exactement à son
+  nom. Genres et labels n'ont pas d'extrait. `track_name` et `apple_url` désignent toujours la piste réellement
+  jouée, qui n'est donc pas forcément la fiche ouverte.
+- **Désactivation** : `ODYSSEY_PREVIEWS=0` (ou `false`) sur le serveur coupe tous les extraits à la requête
+  suivante, sans redémarrage : aucun appel iTunes, `preview: null` partout, même pour un extrait déjà en cache.
+  Les liens ne changent pas.
+- **Cache** : comme le reste de la route, `Cache-Control: private, max-age=86400`. Conséquence pour la
+  désactivation : un appareil qui a déjà reçu la réponse garde son `preview` jusqu'à l'expiration de sa copie
+  (24 h au plus), et un appareil qui a reçu `null` pendant la coupure le garde autant après la réactivation.
+
+Règle de repli côté client : sans `preview` (clé absente, `null`, ou valeur illisible), le lecteur n'a pas
+d'extrait et n'affiche rien de plus, les liens d'écoute restent utilisables. Un client qui ignore `preview`
+reste correct.
+
 ## Recherche : hits de projet et de morceau (TRA-547)
 
 `GET /mobile/v1/search` renvoie `{q,hits,sources}`. Un hit `project` ou `track` porte, en plus de
