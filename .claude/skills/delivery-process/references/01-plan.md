@@ -32,7 +32,7 @@ Dans `docs/plans/<slug>.md`, en français, dans cet ordre :
 Règles de découpage :
 - Une **partie** = un incrément qui peut être mergé et déployé sans casser
   l'existant. Si une partie n'est pas déployable seule, elle est mal découpée.
-- Une **tâche** = ~1 à 4 h d'implémentation, < 300 lignes de diff attendues,
+- Une **tâche** = ~1 à 4 h d'implémentation, < 300 lignes de code de production attendues (tests non comptés),
   un seul type de changement (pas « migration + UI + API » dans un ticket).
 - Ordonne les tâches par dépendance. Marque explicitement les tâches
   parallélisables : ce sont elles qui tourneront en worktrees simultanés.

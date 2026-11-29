@@ -71,7 +71,7 @@ Retourne : URL de la PR, ticket Linear, résumé du diff (fichiers + lignes),
 findings corrigés en auto-review, et ce qui reste à valider.
 
 ## Garde-fous durs
-- **> 400 lignes de diff ou > 12 fichiers** → arrête-toi, propose un découpage
+- **> 400 lignes de code de production (tests non comptés) ou > 12 fichiers** → arrête-toi, propose un découpage
   en sous-tickets Linear. Une grosse PR coûte plus cher à reviewer qu'à réécrire.
 - **`maxTurns: 60` atteint** → tu es en boucle. Arrête, résume l'état, rends la main.
 - Jamais de `--no-verify`, jamais de test `.skip`, jamais de `@ts-ignore`

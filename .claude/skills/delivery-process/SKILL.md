@@ -53,7 +53,11 @@ Phase demandée : `$phase` — cible : `$target`
   deux PR pour un ticket.
 - **Un ticket sans critères d'acceptation testables n'est pas implémentable.**
   Renvoie-le en phase `plan` au lieu de deviner.
-- **Diff > 400 lignes ou > 12 fichiers** → stop, propose un découpage.
+- **Diff > 400 lignes de code de production ou > 12 fichiers** → stop, propose
+  un découpage. Les tests ne comptent pas dans les 400 lignes (décision du
+  2026-11-29 : trois tickets de suite ont dû être redécoupés alors que les
+  tests faisaient les deux tiers du diff, et le découpage affaiblissait les
+  tests) ; ils comptent dans les 12 fichiers.
 - **Ne jamais désactiver un gate** (test, lint, typecheck, review) pour faire
   passer une PR. Si un gate est faux, c'est un ticket à part.
 - **Ne jamais charger le repo entier.** Passe par l'agent `Explore` pour
