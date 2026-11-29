@@ -100,6 +100,86 @@ final class NodeListeningTests: XCTestCase {
 		XCTAssertEqual(model.listening, .loading, "A late response must not publish actions.")
 	}
 
+	// MARK: - The audio preview
+
+	func testPreviewIsExposedNextToTheReadyListeningSection() async throws {
+		let id = try Self.identity("track:sample-node")
+		let links = try Self.links(slug: id.rawValue, preview: Self.previewJSON)
+		let model = try Self.makeModel(id, links: LinksProbe(.success(links, etag: nil)))
+		XCTAssertNil(model.preview)
+
+		await model.load()
+
+		guard case .ready = model.listening else { return XCTFail("Expected the ready state.") }
+		let preview = try XCTUnwrap(model.preview)
+		XCTAssertEqual(preview.url, URL(string: "https://audio-ssl.itunes.apple.com/a/b.m4a"))
+		XCTAssertEqual(preview.trackName, "Windowlicker")
+	}
+
+	func testPreviewIsNilWhenTheResponseCarriesNone() async throws {
+		let id = try Self.identity("track:sample-node")
+		let links = try Self.links(slug: id.rawValue)
+		let model = try Self.makeModel(id, links: LinksProbe(.success(links, etag: nil)))
+
+		await model.load()
+
+		guard case .ready = model.listening else { return XCTFail("Expected the ready state.") }
+		XCTAssertNil(model.preview)
+	}
+
+	func testPreviewFromAnotherSlugIsIgnored() async throws {
+		let id = try Self.identity("track:sample-node")
+		let foreign = try Self.links(slug: "track:someone-else", preview: Self.previewJSON)
+		let model = try Self.makeModel(id, links: LinksProbe(.success(foreign, etag: nil)))
+
+		await model.load()
+
+		guard case .ready = model.listening else { return XCTFail("Expected the ready state.") }
+		XCTAssertNil(model.preview, "A response for another slug must not lend its preview to this node.")
+	}
+
+	func testPreviewIsNilWhenLinksFail() async throws {
+		let results: [APIResult<LinksResponse>] = [.failure(.network), .notModified(etag: "x")]
+		for result in results {
+			let id = try Self.identity("track:sample-node")
+			let model = try Self.makeModel(id, links: LinksProbe(result))
+
+			await model.load()
+
+			XCTAssertNil(model.preview)
+		}
+	}
+
+	func testGenreAndLabelHaveNoPreviewAndNeverCallLinks() async throws {
+		for slug in ["genre:trip-hop", "label:sample-label"] {
+			let id = try Self.identity(slug)
+			let links = try Self.links(slug: slug, preview: Self.previewJSON)
+			let probe = LinksProbe(.success(links, etag: nil))
+			let model = try Self.makeModel(id, links: probe)
+
+			await model.load()
+
+			XCTAssertNil(model.preview, slug)
+			let requested = await probe.requested
+			XCTAssertTrue(requested.isEmpty, "\(slug) must not call /links.")
+		}
+	}
+
+	func testALatePreviewAfterCancellationIsNotPublished() async throws {
+		let id = try Self.identity("track:sample-node")
+		let links = try Self.links(slug: id.rawValue, preview: Self.previewJSON)
+		let probe = LinksProbe(.success(links, etag: nil), hold: true)
+		let model = try Self.makeModel(id, links: probe)
+
+		let load = Task { await model.load() }
+		await Self.waitUntil { await probe.requested.count == 1 }
+		load.cancel()
+		await probe.release()
+		await load.value
+
+		XCTAssertNil(model.preview)
+	}
+
 	// MARK: - Opening
 
 	func testConcurrentGesturesOpenOnceAndRecordOneEvent() async throws {
@@ -265,10 +345,16 @@ final class NodeListeningTests: XCTestCase {
 		return try decoder.decode(NodeResponse.self, from: Data(source.utf8))
 	}
 
-	private static func links(slug: String) throws -> LinksResponse {
+	private static let previewJSON = """
+		{"url":"https://audio-ssl.itunes.apple.com/a/b.m4a","apple_url":"https://music.apple.com/fr/album/x/1",
+		"track_name":"Windowlicker","source":"itunes"}
+		"""
+
+	private static func links(slug: String, preview: String = "null") throws -> LinksResponse {
 		let json = """
 			{"slug":"\(slug)","spotify":"https://open.spotify.com/artist/abc123",
-			"apple":"https://music.apple.com/fr/artist/sample/123","sources":{},"resolvedAt":"2026-10-01T00:00:00Z"}
+			"apple":"https://music.apple.com/fr/artist/sample/123","sources":{},
+			"resolvedAt":"2026-10-01T00:00:00Z","preview":\(preview)}
 			"""
 		let decoder = JSONDecoder()
 		decoder.dateDecodingStrategy = .iso8601
