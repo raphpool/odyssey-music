@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
-import { lookupVerifiedAlbumArt } from "../src/itunes.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	canonicalName,
+	isAllowedPreviewUrl,
+	lookupVerifiedAlbumArt,
+	searchAppleEntities,
+} from "../src/itunes.js";
 import { jsonResponse, routedFetch } from "./images/helpers.js";
 
 const art = (id: string): string =>
@@ -340,5 +345,164 @@ describe("lookupVerifiedAlbumArt", () => {
 		await expect(lookupVerifiedAlbumArt("New Forms", "  ", f)).resolves.toBeNull();
 		await expect(lookupVerifiedAlbumArt("", "Roni Size", f)).resolves.toBeNull();
 		expect(f.calls).toEqual([]);
+	});
+});
+
+// TRA-846 (plan player-audio-preview, D1/D3): the preview is played by the device, so what we validate
+// must be exactly what it will request.
+describe("isAllowedPreviewUrl", () => {
+	it.each([
+		"https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/a/b/c.m4a",
+		"https://a1.mzstatic.com/x.m4a",
+	])("accepts %s", (url) => {
+		expect(isAllowedPreviewUrl(url)).toBe(true);
+	});
+
+	it.each([
+		["a bare domain", "https://itunes.apple.com/x.m4a"],
+		["a bare mzstatic domain", "https://mzstatic.com/x.m4a"],
+		["http", "http://audio-ssl.itunes.apple.com/x"],
+		["a look-alike suffix", "https://audio-ssl.itunes.apple.com.evil.example/x"],
+		["a look-alike prefix", "https://evilitunes.apple.com/x"],
+		["credentials", "https://user@audio-ssl.itunes.apple.com/x"],
+		["a port", "https://audio-ssl.itunes.apple.com:8443/x"],
+		["a non-canonical href (upper-case host)", "https://AUDIO-SSL.itunes.apple.com/x"],
+		["a trailing-dot host", "https://audio-ssl.itunes.apple.com./x"],
+		["an unparseable string", "not a url"],
+		["an empty string", ""],
+	])("refuses %s", (_label, url) => {
+		expect(isAllowedPreviewUrl(url)).toBe(false);
+	});
+});
+
+describe("searchAppleEntities: previewUrl and collectionId", () => {
+	const PREVIEW = "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/a/b/c.m4a";
+	const song = (extra: Record<string, unknown> = {}) => ({
+		wrapperType: "track",
+		trackId: 281953327,
+		trackName: "Windowlicker",
+		artistName: "Aphex Twin",
+		collectionId: 281953326,
+		trackViewUrl: "https://music.apple.com/us/album/windowlicker/281953326?i=281953327&uo=4",
+		previewUrl: PREVIEW,
+		...extra,
+	});
+	const stub = (results: unknown[]) =>
+		vi.stubGlobal(
+			"fetch",
+			routedFetch([
+				["itunes.apple.com/search", () => jsonResponse({ resultCount: results.length, results })],
+			]),
+		);
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("gives a song candidate its previewUrl and collectionId", async () => {
+		stub([song()]);
+		await expect(searchAppleEntities("song", "Windowlicker Aphex Twin")).resolves.toEqual([
+			{
+				url: "https://music.apple.com/us/album/windowlicker/281953326?i=281953327",
+				id: 281953327,
+				title: "Windowlicker",
+				artistName: "Aphex Twin",
+				previewUrl: PREVIEW,
+				collectionId: 281953326,
+			},
+		]);
+	});
+
+	it.each([
+		["http", "http://audio-ssl.itunes.apple.com/x.m4a"],
+		["an off-list host", "https://evil.example/x.m4a"],
+		["a bare domain", "https://itunes.apple.com/x.m4a"],
+		["not a string", 42],
+	])(
+		"keeps the candidate, without previewUrl, when previewUrl is refused (%s)",
+		async (_label, previewUrl) => {
+			stub([song({ previewUrl })]);
+			const [c] = await searchAppleEntities("song", "Windowlicker");
+			expect(c).toEqual({
+				url: "https://music.apple.com/us/album/windowlicker/281953326?i=281953327",
+				id: 281953327,
+				title: "Windowlicker",
+				artistName: "Aphex Twin",
+				collectionId: 281953326,
+			});
+			expect(c).not.toHaveProperty("previewUrl");
+		},
+	);
+
+	it("keeps a song without previewUrl or collectionId", async () => {
+		stub([song({ previewUrl: undefined, collectionId: undefined })]);
+		const [c] = await searchAppleEntities("song", "Windowlicker");
+		expect(c?.id).toBe(281953327);
+		expect(c).not.toHaveProperty("previewUrl");
+		expect(c).not.toHaveProperty("collectionId");
+	});
+
+	it("gives an album its collectionId and never a previewUrl, even when the result carries one", async () => {
+		stub([
+			{
+				wrapperType: "collection",
+				collectionId: 281953326,
+				collectionName: "Windowlicker",
+				artistName: "Aphex Twin",
+				collectionViewUrl: "https://music.apple.com/us/album/windowlicker/281953326?uo=4",
+				previewUrl: PREVIEW,
+			},
+		]);
+		const [c] = await searchAppleEntities("album", "Windowlicker");
+		expect(c).toEqual({
+			url: "https://music.apple.com/us/album/windowlicker/281953326",
+			id: 281953326,
+			title: "Windowlicker",
+			artistName: "Aphex Twin",
+			collectionId: 281953326,
+		});
+		expect(c).not.toHaveProperty("previewUrl");
+	});
+
+	it.each([
+		["a string", "281953326"],
+		["a float", 1.5],
+		["a huge number", 1e300],
+	])("does not trust a collectionId that is %s, on a song or an album", async (_label, collectionId) => {
+		stub([song({ collectionId })]);
+		const [s] = await searchAppleEntities("song", "Windowlicker");
+		expect(s?.id).toBe(281953327);
+		expect(s).not.toHaveProperty("collectionId");
+		stub([
+			{
+				collectionId,
+				collectionName: "Windowlicker",
+				collectionViewUrl: "https://music.apple.com/us/album/windowlicker/281953326",
+			},
+		]);
+		const [a] = await searchAppleEntities("album", "Windowlicker");
+		expect(a).not.toHaveProperty("collectionId");
+	});
+});
+
+describe("canonicalName", () => {
+	it("folds case and surrounding whitespace", () => {
+		expect(canonicalName("WINDOWLICKER ")).toBe(canonicalName("Windowlicker"));
+	});
+
+	it("folds accents, punctuation and & / and", () => {
+		expect(canonicalName("Rock & Roll")).toBe(canonicalName("Rock and Roll"));
+		expect(canonicalName("Dé\u0301jà Vu")).toBe(canonicalName("Deja Vu"));
+	});
+
+	it("keeps numbers, so two volumes stay two names", () => {
+		expect(canonicalName("Vol. 2")).not.toBe(canonicalName("Vol. 3"));
+	});
+
+	// Punctuation becomes a space, it is not deleted: "Windowlicker" and "Window-licker" stay two names.
+	// Deleting it would change canonicalArtist too ("Roni Size, DJ Krust" would fuse into "sizedj").
+	it("folds punctuation into a word break", () => {
+		expect(canonicalName("Window-licker")).toBe(canonicalName("Window licker"));
+		expect(canonicalName("Window-licker")).not.toBe(canonicalName("Windowlicker"));
 	});
 });
