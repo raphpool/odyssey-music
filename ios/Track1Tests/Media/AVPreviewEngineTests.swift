@@ -9,8 +9,19 @@ import XCTest
 /// in Track1Core). Nothing here reaches the network: the item factory hands back an item on a local path.
 @MainActor
 final class AVPreviewEngineTests: XCTestCase {
-	func testTheSessionCategoryIsAmbient() {
-		XCTAssertEqual(AVPreviewEngine.category, .ambient)
+	/// 2026-11-29: `.ambient` is muted by the silent switch; the excerpt must be audible with it on.
+	func testTheSessionPlaysEvenWithTheSilentSwitchOn() {
+		XCTAssertEqual(AVPreviewEngine.category, .playback)
+	}
+
+	/// The excerpt mixes with the reader's own audio: without `.mixWithOthers`, `.playback` would interrupt it,
+	/// and ducking or interrupting spoken audio would lower it.
+	func testTheSessionMixesWithOthersAndNeverDucksThem() {
+		let options = AVPreviewEngine.options
+
+		XCTAssertEqual(options, .mixWithOthers)
+		XCTAssertFalse(options.contains(.duckOthers))
+		XCTAssertFalse(options.contains(.interruptSpokenAudioAndMixWithOthers))
 	}
 
 	func testARefusedURLEmitsFailedAndNeverBuildsAnItem() async throws {

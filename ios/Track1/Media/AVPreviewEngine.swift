@@ -4,15 +4,22 @@ import Track1Core
 
 /// The real audio boundary of the excerpt: one `AVPlayer` streaming one validated URL.
 ///
-/// Why the session is `.ambient` and activated in `play()`: the excerpt must never cut the reader's own
-/// music, and must not claim the audio session before there is sound (plan D4).
+/// Why the session is `.playback` + `.mixWithOthers`, activated in `play()`: 2026-11-29, product decision
+/// (Raphael): the excerpt plays even with the silent switch on. `.ambient` was the first choice, and it is
+/// muted by that switch: a tap on the cover then showed "playing" over silence. `.mixWithOthers` keeps the
+/// rule that matters: the excerpt mixes with the reader's own music, it never interrupts or ducks it, and
+/// it still does not autoplay over another app (`isOtherAudioPlaying`, read by the model). The session is
+/// claimed when there is sound, not before (plan D4). No background audio: the app declares no
+/// `UIBackgroundModes`, and the model pauses the excerpt when the scene leaves `.active`.
 ///
 /// AVFoundation calls back off the main actor (KVO, notifications). Every callback below is `@Sendable`,
 /// reads the plain values it needs, and hops to the main actor before touching the engine; a closure that
 /// inherited the main-actor isolation of its creator would trap at the first off-main call under Swift 6.
 @MainActor
 final class AVPreviewEngine: PreviewEngine {
-	static let category: AVAudioSession.Category = .ambient
+	static let category: AVAudioSession.Category = .playback
+	/// Never `.duckOthers` or `.interruptSpokenAudioAndMixWithOthers`: those lower or stop the reader's audio.
+	static let options: AVAudioSession.CategoryOptions = .mixWithOthers
 
 	let events: AsyncStream<PreviewEngineEvent>
 
@@ -98,7 +105,7 @@ final class AVPreviewEngine: PreviewEngine {
 	private func activateSession() -> Bool {
 		let session = AVAudioSession.sharedInstance()
 		do {
-			try session.setCategory(Self.category)
+			try session.setCategory(Self.category, options: Self.options)
 			try session.setActive(true)
 			isSessionActive = true
 			return true
