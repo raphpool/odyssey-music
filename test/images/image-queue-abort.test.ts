@@ -195,6 +195,11 @@ describe("a job that overruns 20 s", () => {
 		await until(() => started === 1); // the worker reads the sidecar (real I/O) before it resolves
 		await vi.advanceTimersByTimeAsync(JOB_TIMEOUT_MS);
 		await until(() => q.stats().unavailable === 1);
+		// 2026-11-29 (TRA-861): "expected 120000 to be <= 30000" in about 1 run out of 6 under CPU load. The
+		// worker reads the next job's sidecar (real I/O) before it calls the resolver; advancing the fake clock
+		// by 100 s before that read ended stamped the next request at 20 s + 100 s. Wait until the next job has
+		// reached the resolver, so that its MusicBrainz request is already queued for a slot when time moves.
+		await until(() => started >= 2);
 		await vi.advanceTimersByTimeAsync(100_000);
 		await Promise.all(burst);
 		await idle(q);
