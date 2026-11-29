@@ -24,6 +24,8 @@ public final class NodeViewModel {
 	private(set) var requestedIdentity: NodeIdentity
 	public private(set) var state: NodeViewState = .loading
 	public private(set) var listening: ListeningState = .hidden
+	/// Audio excerpt from `/links`; nil until the listening section is resolved, and for another slug.
+	public private(set) var preview: PreviewLink?
 	/// True from the first accepted gesture until the OS answers, so the view can disable its buttons.
 	public private(set) var isOpeningListening = false
 	/// Provider whose last opening failed; cleared by the next gesture.
@@ -82,6 +84,7 @@ public final class NodeViewModel {
 		let identity = requestedIdentity
 		state = .loading
 		listening = .hidden
+		preview = nil
 		listeningFailure = nil
 
 		switch await readNode(identity) {
@@ -135,6 +138,7 @@ public final class NodeViewModel {
 		guard !Task.isCancelled, case .loaded(let current) = state, current.id == node.id else { return }
 		let actions = ListeningActions.actions(for: node.type, name: node.name, links: links)
 		listening = actions.isEmpty ? .hidden : .ready(actions)
+		preview = links?.preview
 	}
 
 	private func recordViewedNode(_ node: NodeDetail) {

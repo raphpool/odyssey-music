@@ -159,6 +159,80 @@ final class ListeningTests: XCTestCase {
 		XCTAssertFalse(ListeningActions.isSafe(suffixed, for: .appleMusic))
 	}
 
+	// MARK: - previewAssetURL
+
+	func testPreviewAssetURLAcceptsStrictSubdomainsOfTheAppleHostsOnly() {
+		let accepted = [
+			"https://audio-ssl.itunes.apple.com/a/b.m4a",
+			"https://x.mzstatic.com/a.m4a",
+			"https://AUDIO-SSL.ITUNES.APPLE.COM/a",
+		]
+		for value in accepted {
+			XCTAssertNotNil(URLValidation.previewAssetURL(from: value), value)
+		}
+
+		let refused = [
+			"https://itunes.apple.com/a.m4a",
+			"https://mzstatic.com/a",
+			"https://audio-ssl.itunes.apple.com.evil.example/a",
+			"https://evilmzstatic.com/a",
+			"https://evil.example/audio-ssl.itunes.apple.com",
+			"http://audio-ssl.itunes.apple.com/a",
+			"https://user:pw@audio-ssl.itunes.apple.com/a",
+			"https://audio-ssl.itunes.apple.com:444/a",
+			"https://evil.example%2f.mzstatic.com/a",
+			"https://evil.example%2e.itunes.apple.com/a",
+			"https://audio-ssl.itunes.apple.com./a",
+			"https://\u{0430}udio.mzstatic.com/a",
+			"https://localhost/a",
+			"not a url",
+			"",
+		]
+		for value in refused {
+			XCTAssertNil(URLValidation.previewAssetURL(from: value), value)
+		}
+	}
+
+	// MARK: - LinksResponse.preview
+
+	func testPreviewDecodesFromAValidObjectAndIgnoresTheSource() throws {
+		let links = try Self.decodeLinks(preview: Self.validPreview)
+
+		let preview = try XCTUnwrap(links.preview)
+		XCTAssertEqual(preview.url, URL(string: "https://audio-ssl.itunes.apple.com/a/b.m4a"))
+		XCTAssertEqual(preview.appleURL, URL(string: appleAlbum))
+		XCTAssertEqual(preview.trackName, "Windowlicker")
+		XCTAssertEqual(links.spotify, URL(string: spotifyTrack))
+		XCTAssertEqual(links.apple, URL(string: appleAlbum))
+	}
+
+	func testAMissingOrMalformedPreviewIsNilAndTheRestOfTheResponseStillDecodes() throws {
+		let host = "https://audio-ssl.itunes.apple.com/a/b.m4a"
+		let malformed: [(String, String?)] = [
+			("absent", nil),
+			("null", "null"),
+			("a string", "\"x\""),
+			("an array", "[]"),
+			("an empty object", "{}"),
+			("an url outside the Apple hosts", Self.preview(url: "https://evil.example/a.m4a")),
+			("an itunes.apple.com apex url", Self.preview(url: "https://itunes.apple.com/a.m4a")),
+			("an insecure url", Self.preview(url: "http://audio-ssl.itunes.apple.com/a.m4a")),
+			("a non-string url", "{\"url\":42,\"apple_url\":\"\(appleAlbum)\",\"track_name\":\"T\"}"),
+			("a Spotify apple_url", Self.preview(url: host, appleURL: "https://open.spotify.com/track/1")),
+			("a missing apple_url", "{\"url\":\"\(host)\",\"track_name\":\"T\"}"),
+			("an empty track_name", Self.preview(url: host, trackName: "")),
+			("a blank track_name", Self.preview(url: host, trackName: " \\n\\t ")),
+			("a missing track_name", "{\"url\":\"\(host)\",\"apple_url\":\"\(appleAlbum)\"}"),
+		]
+		for (label, raw) in malformed {
+			let links = try Self.decodeLinks(preview: raw)
+
+			XCTAssertNil(links.preview, label)
+			XCTAssertEqual(links.spotify, URL(string: spotifyTrack), label)
+			XCTAssertEqual(links.apple, URL(string: appleAlbum), label)
+		}
+	}
+
 	// MARK: - open
 
 	func testUnsafeURLNeverReachesTheOSAndRecordsASingleUnsafeURLFailure() async throws {
@@ -292,6 +366,31 @@ final class ListeningTests: XCTestCase {
 
 	private static func identity(_ value: String) throws -> NodeIdentity {
 		try XCTUnwrap(NodeIdentity(rawValue: value))
+	}
+
+	private static let validPreview = preview(url: "https://audio-ssl.itunes.apple.com/a/b.m4a")
+
+	private static func preview(
+		url: String,
+		appleURL: String = "https://music.apple.com/fr/album/example/1",
+		trackName: String = "Windowlicker"
+	) -> String {
+		"""
+		{"url":"\(url)","apple_url":"\(appleURL)","track_name":"\(trackName)","source":"itunes"}
+		"""
+	}
+
+	/// `preview == nil` leaves the key out; any other value is spliced in as raw JSON.
+	private static func decodeLinks(preview: String?) throws -> LinksResponse {
+		let key = preview.map { ",\"preview\":\($0)" } ?? ""
+		let json = """
+			{"slug":"artist:sample-node","spotify":"https://open.spotify.com/track/123",
+			"apple":"https://music.apple.com/fr/album/example/1","sources":{},
+			"resolvedAt":"2026-10-01T00:00:00Z"\(key)}
+			"""
+		let decoder = JSONDecoder()
+		decoder.dateDecodingStrategy = .iso8601
+		return try decoder.decode(LinksResponse.self, from: Data(json.utf8))
 	}
 
 	private static func links(spotify: String?, apple: String?) throws -> LinksResponse {

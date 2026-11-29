@@ -458,8 +458,10 @@ public struct LinksResponse: Decodable, Sendable {
 	public let apple: URL?
 	public let sources: [String: JSONValue]
 	public let resolvedAt: Date
+	/// Additive: absent, null or malformed → nil, the response still decodes.
+	public let preview: PreviewLink?
 	enum CodingKeys: String, CodingKey {
-		case slug, spotify, apple, sources
+		case slug, spotify, apple, sources, preview
 		case resolvedAt = "resolvedAt"
 		case resolvedAtSnake = "resolved_at"
 	}
@@ -471,6 +473,33 @@ public struct LinksResponse: Decodable, Sendable {
 		sources = try v.decode([String: JSONValue].self, forKey: .sources)
 		resolvedAt =
 			try v.decodeIfPresent(Date.self, forKey: .resolvedAt) ?? v.decode(Date.self, forKey: .resolvedAtSnake)
+		// Additive, optional field: a malformed value is read as absent instead of failing the response, which
+		// the Now bar depends on.
+		preview = (try? v.decodeIfPresent(PreviewLink.self, forKey: .preview)) ?? nil
+	}
+}
+
+/// A 30-second audio excerpt of the track, with the Apple Music page that credits it. Third-party data: the
+/// excerpt host and the Apple Music host are both checked, and an invalid link makes the whole value absent.
+public struct PreviewLink: Equatable, Sendable, Decodable {
+	public let url: URL
+	public let appleURL: URL
+	/// Kept as received, only checked to be non-blank. The view must strip controls and bidi characters
+	/// (`PlayerView.oneLine`) before displaying it.
+	public let trackName: String
+	enum CodingKeys: String, CodingKey {
+		case url
+		case appleURL = "apple_url"
+		case trackName = "track_name"
+	}
+	public init(from decoder: Decoder) throws {
+		let v = try decoder.container(keyedBy: CodingKeys.self)
+		url = try v.decode(PreviewAssetURL.self, forKey: .url).value
+		appleURL = try v.decode(AppleURL.self, forKey: .appleURL).value
+		trackName = try v.decode(String.self, forKey: .trackName)
+		guard !trackName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+			throw APIModelError.invalidValue
+		}
 	}
 }
 
@@ -654,6 +683,14 @@ private struct AppleURL: Decodable {
 		guard let url = URLValidation.providerURL(from: value, host: "music.apple.com") else {
 			throw APIModelError.invalidValue
 		}
+		self.value = url
+	}
+}
+private struct PreviewAssetURL: Decodable {
+	let value: URL
+	init(from decoder: Decoder) throws {
+		let value = try decoder.singleValueContainer().decode(String.self)
+		guard let url = URLValidation.previewAssetURL(from: value) else { throw APIModelError.invalidValue }
 		self.value = url
 	}
 }

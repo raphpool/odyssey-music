@@ -157,7 +157,7 @@ final class NodeViewModelTests: XCTestCase {
 	func testSecondLoadOnALoadedModelMakesNoRequestAndKeepsTheLoadedContent() async throws {
 		let identity = try XCTUnwrap(NodeIdentity(rawValue: "artist:sample-node"))
 		let response = try Self.nodeResponse(type: .artist, id: identity)
-		let links = try Self.linksResponse(slug: identity.rawValue)
+		let links = try Self.linksResponse(slug: identity.rawValue, preview: Self.previewJSON)
 		let nodeReads = CallCounter()
 		let linksReads = CallCounter()
 		var events = [AnalyticsEvent]()
@@ -177,8 +177,11 @@ final class NodeViewModelTests: XCTestCase {
 		await model.load()
 		let listeningBefore = model.listening
 		guard case .ready = listeningBefore else { return XCTFail("Expected the listening section to be ready.") }
+		let previewBefore = try XCTUnwrap(model.preview)
 
 		await model.load()
+
+		XCTAssertEqual(model.preview, previewBefore, "A second load must not reset the preview.")
 
 		guard case .loaded(let node) = model.state else { return XCTFail("The node must stay loaded.") }
 		XCTAssertEqual(node.id, identity)
@@ -225,6 +228,36 @@ final class NodeViewModelTests: XCTestCase {
 		let linksCalls = await linksReads.count
 		XCTAssertEqual(nodeCalls, 1, "The node itself is not requested again.")
 		XCTAssertEqual(linksCalls, 2)
+	}
+
+	func testRetryAfterFailureLoadsThePreviewFromTheNewLinksResponse() async throws {
+		let identity = try XCTUnwrap(NodeIdentity(rawValue: "track:sample-node"))
+		let response = try Self.nodeResponse(type: .track, id: identity)
+		let links = try Self.linksResponse(slug: identity.rawValue, preview: Self.previewJSON)
+		let nodeReads = CallCounter()
+		let linksReads = CallCounter()
+		let model = NodeViewModel(
+			identity: identity,
+			context: .independent(source: .home),
+			readNode: { _ in
+				await nodeReads.increment() == 1 ? .failure(.network) : .success(response, etag: nil)
+			},
+			readLinks: { _ in
+				await linksReads.increment()
+				return .success(links, etag: nil)
+			}
+		)
+
+		await model.load()
+		guard case .failed = model.state else { return XCTFail("Expected the failed state.") }
+		XCTAssertNil(model.preview)
+
+		await model.load()
+
+		guard case .loaded = model.state else { return XCTFail("Retry must reload from the failed state.") }
+		XCTAssertNotNil(model.preview)
+		let linksCalls = await linksReads.count
+		XCTAssertEqual(linksCalls, 1)
 	}
 
 	func testRetryReloadsFromFailedAndASuccessfulRetryRecordsTheViewOnce() async throws {
@@ -372,9 +405,14 @@ final class NodeViewModelTests: XCTestCase {
 		XCTFail("The awaited condition never became true.", file: file, line: line)
 	}
 
-	private static func linksResponse(slug: String) throws -> LinksResponse {
+	private static let previewJSON = """
+		{"url":"https://audio-ssl.itunes.apple.com/a/b.m4a","apple_url":"https://music.apple.com/fr/album/x/1",
+		"track_name":"Windowlicker","source":"itunes"}
+		"""
+
+	private static func linksResponse(slug: String, preview: String = "null") throws -> LinksResponse {
 		let source = """
-			{"slug":"\(slug)","spotify":"https://open.spotify.com/artist/abc123","apple":null,"sources":{},"resolvedAt":"2026-10-01T00:00:00Z"}
+			{"slug":"\(slug)","spotify":"https://open.spotify.com/artist/abc123","apple":null,"sources":{},"resolvedAt":"2026-10-01T00:00:00Z","preview":\(preview)}
 			"""
 		return try JSONDecoder.track1.decode(LinksResponse.self, from: Data(source.utf8))
 	}
