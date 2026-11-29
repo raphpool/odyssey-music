@@ -66,6 +66,7 @@ import { handleStream } from "./stream.js";
 import { LINKABLE_TYPES, resolveStreamingLinks } from "./streaming-links.js";
 import { makePipelineTranslator } from "./translation/pipeline-translator.js";
 import type { EdgeRef, NodeType, Slug } from "./types.js";
+import { toWebLinksResponse } from "./web-links.js";
 import {
 	invalidateSidecar,
 	readValidatedSidecar,
@@ -494,7 +495,7 @@ async function handleLinks(res: ServerResponse, slug: Slug, force: boolean): Pro
 		"Cache-Control",
 		resolved ? "public, max-age=86400, stale-while-revalidate=3600" : "public, max-age=600",
 	);
-	json(res, 200, { slug, ...links });
+	json(res, 200, toWebLinksResponse(slug, links));
 }
 
 async function handleResolve(res: ServerResponse, rawSlug: string, force = false): Promise<void> {
