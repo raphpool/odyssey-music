@@ -23,6 +23,7 @@ const SEARCH_URL = "https://itunes.apple.com/search";
 const REQUEST_TIMEOUT_MS = 5000;
 
 interface ITunesResult {
+	wrapperType?: string;
 	artworkUrl100?: string;
 	collectionName?: string;
 	artistName?: string;
@@ -33,6 +34,9 @@ interface ITunesResult {
 	artistLinkUrl?: string;
 	collectionViewUrl?: string;
 	trackViewUrl?: string;
+	previewUrl?: unknown;
+	trackNumber?: number;
+	discNumber?: number;
 }
 
 interface ITunesResponse {
@@ -51,6 +55,13 @@ export interface AppleCandidate {
 	title: string;
 	/** Credited artist. Absent for the musicArtist entity, where title IS the artist. */
 	artistName?: string;
+	/**
+	 * 30-second preview, song entity only, already accepted by `isAllowedPreviewUrl`. Absent when iTunes
+	 * sent none or sent one we refuse: the Apple link stays usable without it.
+	 */
+	previewUrl?: string;
+	/** iTunes collection id, album and song entities. */
+	collectionId?: number;
 }
 
 // Query params iTunes appends for attribution/analytics. Everything else is
@@ -116,7 +127,13 @@ function toCandidate(entity: AppleEntity, res: ITunesResult): AppleCandidate | n
 	if (entity === "album") {
 		const url = res.collectionViewUrl ? cleanAppleUrl(res.collectionViewUrl) : null;
 		if (!url || !res.collectionId || !res.collectionName) return null;
-		const c: AppleCandidate = { url, id: res.collectionId, title: res.collectionName };
+		const c: AppleCandidate = {
+			url,
+			id: res.collectionId,
+			title: res.collectionName,
+		};
+		const collectionId = validCollectionId(res.collectionId);
+		if (collectionId !== null) c.collectionId = collectionId;
 		if (res.artistName) c.artistName = res.artistName;
 		return c;
 	}
@@ -124,7 +141,19 @@ function toCandidate(entity: AppleEntity, res: ITunesResult): AppleCandidate | n
 	if (!url || !res.trackId || !res.trackName) return null;
 	const c: AppleCandidate = { url, id: res.trackId, title: res.trackName };
 	if (res.artistName) c.artistName = res.artistName;
+	const collectionId = validCollectionId(res.collectionId);
+	if (collectionId !== null) c.collectionId = collectionId;
+	// The preview is third-party data that a device will fetch and play (plan player-audio-preview, D1/D3,
+	// TRA-846): anything off the allowlist is dropped, the candidate itself is kept.
+	if (typeof res.previewUrl === "string" && isAllowedPreviewUrl(res.previewUrl)) {
+		c.previewUrl = res.previewUrl;
+	}
 	return c;
+}
+
+/** The body of `searchAppleEntities` is not schema-checked, so an id is only trusted once it is a positive safe integer. */
+function validCollectionId(raw: unknown): number | null {
+	return typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0 ? raw : null;
 }
 
 const albumSearchResultSchema = z.object({
@@ -207,12 +236,12 @@ export function isVariousArtists(raw: string): boolean {
 }
 
 /**
- * Canonical form of an artist credit for EQUALITY: accents, case, punctuation and `&`/`and` folded,
- * nothing else. "Terry Riley" and "Daniel Brandell, Horn Ensemble D3 & Terry Riley" are different
- * credits: a recording by someone else that merely features the artist is another recording of the
- * work (TRA-595).
+ * Canonical form of a name (artist credit, song title) for EQUALITY: accents, case, punctuation and
+ * `&`/`and` folded, nothing else. "Terry Riley" and "Daniel Brandell, Horn Ensemble D3 & Terry Riley" are
+ * different credits: a recording by someone else that merely features the artist is another recording of
+ * the work (TRA-595). Numbers survive, so "Vol. 2" and "Vol. 3" stay apart.
  */
-function canonicalArtist(raw: string): string {
+export function canonicalName(raw: string): string {
 	return raw
 		.normalize("NFD")
 		.replace(/\p{M}/gu, "")
@@ -222,6 +251,9 @@ function canonicalArtist(raw: string): string {
 		.replace(/[^\p{L}\p{N}]+/gu, " ")
 		.trim();
 }
+
+/** Artist credits were the first use of `canonicalName`; kept so the album-art code reads as before. */
+const canonicalArtist = canonicalName;
 
 /** First standalone 4-digit run of a year-ish string ("1976", "c. 1976", "1976-03-01T08:00:00Z"). */
 function parseYear(raw: string | undefined): number | null {
@@ -334,4 +366,32 @@ function toHighResArtwork(artworkUrl100: string): string | null {
 	if (!isAllowedImageUrl(canonical)) return null;
 	const host = new URL(canonical).hostname;
 	return host.endsWith(MZSTATIC_SUFFIX) && host.length > MZSTATIC_SUFFIX.length ? canonical : null;
+}
+
+/**
+ * Hosts a `previewUrl` may live on, accepted for any strict subdomain and never the bare domain
+ * (TRA-846). The list is deliberately suffix-based and therefore wide: it has not been narrowed to the
+ * hosts iTunes really serves previews from, because that needs the real API. Run
+ * test/itunes-preview.live.test.ts (`npx vitest run test/itunes-preview.live.test.ts`) to see them, then
+ * tighten this list if they are fewer than the suffixes allow.
+ */
+export const PREVIEW_HOST_SUFFIXES: readonly string[] = [".itunes.apple.com", ".mzstatic.com"];
+
+/**
+ * https, canonical href, no credentials/port, hostname a STRICT subdomain of a `PREVIEW_HOST_SUFFIXES`
+ * entry. Same rules as `isAllowedImageUrl`, with the preview hosts: the device will request exactly the
+ * string we store, so the string must be its own canonical form (plan player-audio-preview, D1/D3).
+ */
+export function isAllowedPreviewUrl(raw: string): boolean {
+	let parsed: URL;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		return false;
+	}
+	if (parsed.href !== raw) return false;
+	if (parsed.protocol !== "https:") return false;
+	if (parsed.username !== "" || parsed.password !== "" || parsed.port !== "") return false;
+	const host = parsed.hostname;
+	return PREVIEW_HOST_SUFFIXES.some((suffix) => host.length > suffix.length && host.endsWith(suffix));
 }
