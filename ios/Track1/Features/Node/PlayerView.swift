@@ -48,6 +48,16 @@ enum PlayerMetrics {
 	/// 44 pt of touch on a 34 pt line, the back button's recipe (`PlayerBackButton`).
 	static let sourceTouchOutset: CGFloat = (PlayerNowBarMetrics.minimumTouchTarget - role.lineHeight) / 2
 
+	/// TRA-854 (plan player-audio-preview, D4 and D5), no Figma node: the licence line above the Now bar, drawn
+	/// as long as the node has an excerpt. Its mark and arrow are the Now bar's Apple Music button's
+	/// (`PlayerNowBarMetrics.logoSize`, `arrowSize` and `markSpacing`).
+	static let previewAttributionIdentifier = "player-preview-attribution"
+	static let previewAttributionRole = Track1TextRole.bodySmall
+	static let previewAttributionColor: Color = Track1Tokens.colorTextPrimary
+	/// 44 pt of touch on a one-line label, vertically only, as the source line does.
+	static let previewAttributionTouchOutset: CGFloat =
+		(PlayerNowBarMetrics.minimumTouchTarget - previewAttributionRole.lineHeight) / 2
+
 	/// `338:2463`: a 393 x 2064 frame, the three cover bands at 0, 15 and 30 %, then `background.elevated`
 	/// from 45 % (929 pt, below the 844 pt screen). `CoverTintGradient` cannot draw it: its stops are fixed
 	/// at 0, 13, 27 and 50 %. 2026-11-27 (TRA-831, plan player-gradient-tint, D4): these stops deliberately
@@ -137,7 +147,7 @@ struct PlayerView: View {
 
 	private let model: NodeViewModel
 	private let imageStore: NodeImageStore<UIImage>
-	/// Held, not used yet: the cover drives it from TRA-854.
+	/// Handed to the reader, which drives the excerpt of the node it shows.
 	private let previewEngine: any PreviewEngine
 	private let safeAreaBottom: CGFloat
 	let onBack: () -> Void
@@ -191,6 +201,39 @@ struct PlayerView: View {
 		return names.isEmpty ? nil : names.joined(separator: ", ")
 	}
 
+	/// Drawn only when the Now bar is (it has actions) and the node has an excerpt: the attribution line is a
+	/// condition of the licence, so the excerpt neither plays nor shows a control without it.
+	static func showsPreview(actions: [ListeningAction], preview: PreviewLink?) -> Bool {
+		!actions.isEmpty && preview != nil
+	}
+
+	/// What VoiceOver reads on the attribution line. `PreviewLink.attributionAccessibilityLabel` interpolates
+	/// the track name as received from iTunes, with its line breaks and bidirectional controls: it goes
+	/// through `oneLine` first, as the Now bar's title does. A name with nothing left is left out.
+	static func attributionAccessibilityLabel(for link: PreviewLink) -> String {
+		let name = oneLine(link.trackName)
+		guard !name.isEmpty else { return "\(PreviewLink.attributionLabel). Écouter sur Apple Music" }
+		return "\(PreviewLink.attributionLabel). Écouter \(name) sur Apple Music"
+	}
+
+	/// A reader makes one excerpt model, for the one engine it was given: see `PlayerReader.playExcerpt`.
+	static func startsExcerpt(current: PreviewPlaybackModel?, preview: PreviewLink?) -> Bool {
+		current == nil && preview != nil
+	}
+
+	/// The scene left `.active` (a call, the app switcher, the home screen): the excerpt pauses at once, and an
+	/// excerpt that is still loading no longer starts by itself. The session mixes with other audio and plays in
+	/// silent mode, so without this the sound would go on after the app is left.
+	static func sceneChanged(to phase: ScenePhase, playback: PreviewPlaybackModel?) {
+		guard phase != .active else { return }
+		playback?.sceneBecameInactive()
+	}
+
+	/// The reader left the screen: the excerpt stops and releases the audio session.
+	static func readerDisappeared(playback: PreviewPlaybackModel?) {
+		playback?.stop()
+	}
+
 	/// A network string on one line, as `NodePageHeader.clean` (internal to `Track1Core`) makes subtitles:
 	/// control characters become a space, and the bidirectional controls that reorder text are dropped.
 	static func oneLine(_ text: String) -> String {
@@ -221,8 +264,11 @@ struct PlayerView: View {
 		ZStack(alignment: .topLeading) {
 			switch Self.screen(for: model.state) {
 			case .reader(let node):
-				PlayerReader(node: node, model: model, imageStore: imageStore, safeAreaBottom: safeAreaBottom)
-					.id(node.id)
+				PlayerReader(
+					node: node, model: model, imageStore: imageStore, previewEngine: previewEngine,
+					safeAreaBottom: safeAreaBottom
+				)
+				.id(node.id)
 			case .loading: SplashView()
 			case .missing: Track1StatusView(.nodeMissing, action: nil)
 			case .failed: Track1StatusView(.nodeFailed, action: { Task { await model.load() } })
@@ -249,12 +295,16 @@ struct PlayerView: View {
 private struct PlayerReader: View {
 	let node: NodeDetail
 	let model: NodeViewModel
+	let previewEngine: any PreviewEngine
 	let safeAreaBottom: CGFloat
 	/// Cut once: the body runs again each time the focus changes.
 	let paragraphs: [String]
 	/// Resolved once, like `paragraphs`.
 	let source: PlayerSource?
 	@State private var hero: NodeHeroModel
+	/// The excerpt in progress: made once per reader (`playExcerpt`), never by a redraw. It is `@Observable`,
+	/// so reading its `state` in the body is enough to redraw the cover control.
+	@State private var playback: PreviewPlaybackModel?
 	@State private var focused = 0
 	@State private var frames: [PlayerItemFrame] = []
 	/// Written on every scroll frame, so kept out of `@State` values: a reference does not invalidate the view.
@@ -265,10 +315,15 @@ private struct PlayerReader: View {
 	@GestureState private var isTouching = false
 	@Environment(\.accessibilityReduceMotion) private var reduceMotion
 	@Environment(\.openURL) private var openURL
+	@Environment(\.scenePhase) private var scenePhase
 
-	init(node: NodeDetail, model: NodeViewModel, imageStore: NodeImageStore<UIImage>, safeAreaBottom: CGFloat) {
+	init(
+		node: NodeDetail, model: NodeViewModel, imageStore: NodeImageStore<UIImage>,
+		previewEngine: any PreviewEngine, safeAreaBottom: CGFloat
+	) {
 		self.node = node
 		self.model = model
+		self.previewEngine = previewEngine
 		self.safeAreaBottom = safeAreaBottom
 		paragraphs = PlayerView.paragraphs(for: node)
 		source = PlayerView.source(for: node)
@@ -285,6 +340,9 @@ private struct PlayerReader: View {
 			}
 			.overlay(alignment: .bottom) { bottomBar }
 			.task { await hero.load() }
+			.task(id: shownPreview) { await playExcerpt() }
+			.onChange(of: scenePhase) { _, phase in PlayerView.sceneChanged(to: phase, playback: playback) }
+			.onDisappear { PlayerView.readerDisappeared(playback: playback) }
 	}
 
 	private var cover: Image? {
@@ -292,17 +350,57 @@ private struct PlayerReader: View {
 		return Image(uiImage: image)
 	}
 
+	private var listeningActions: [ListeningAction] {
+		NodePageListening.actions(for: node.type, state: model.listening)
+	}
+
+	/// The excerpt, only while its attribution line can be drawn: no line, no sound (the licence).
+	private var shownPreview: PreviewLink? {
+		PlayerView.showsPreview(actions: listeningActions, preview: model.preview) ? model.preview : nil
+	}
+
+	/// One `PreviewPlaybackModel` per reader, made when the excerpt first shows. The task restarts when
+	/// `shownPreview` changes, and its cancellation (the excerpt gone, the view gone) ends `start()`, which
+	/// releases the audio. A reader that comes back, or whose excerpt returns, makes no second model: the
+	/// engine has one event stream, which the first model ended, so a second would never hear it and would
+	/// show a control over silence. That reader stays silent, its line still drawn (`PlayerView.startsExcerpt`).
+	@MainActor
+	private func playExcerpt() async {
+		guard PlayerView.startsExcerpt(current: playback, preview: shownPreview), let link = shownPreview else {
+			return
+		}
+		// A reader that opens while the scene is not active must not start by itself either.
+		let next = PreviewPlaybackModel(link: link, engine: previewEngine, autoplay: scenePhase == .active)
+		playback = next
+		await next.start()
+	}
+
+	/// The cover control's action; nil while there is no excerpt.
+	private var toggleExcerpt: (() -> Void)? {
+		guard let playback else { return nil }
+		return { playback.toggle() }
+	}
+
+	/// The excerpt's state, only while its attribution line is drawn.
+	private var shownPlaybackState: PreviewPlaybackState? {
+		shownPreview == nil ? nil : playback?.state
+	}
+
 	/// Drawn once there is something to open (none for a genre or a label, nor while `/links` loads): a bar
 	/// without buttons would only be a title. Capped at the column, so a long name is cut, not stretched.
 	@ViewBuilder
 	private var bottomBar: some View {
-		let actions = NodePageListening.actions(for: node.type, state: model.listening)
+		let actions = listeningActions
 		if !actions.isEmpty {
 			VStack(spacing: Track1Tokens.spacing8) {
 				if let notice = NodePageView.listeningNotice(for: model.listeningFailure) { notice }
+				// Visible whatever the state of the excerpt, a failure included: the licence goes with the
+				// excerpt served, not with the sound.
+				if let preview = shownPreview { PlayerPreviewAttribution(link: preview) { openURL($0) } }
 				PlayerNowBar(
 					title: PlayerView.oneLine(node.name), artist: PlayerView.artistNames(of: node), cover: cover,
-					actions: actions, isOpening: model.isOpeningListening
+					actions: actions, isOpening: model.isOpeningListening, previewState: shownPlaybackState,
+					togglePreview: toggleExcerpt
 				) { action in
 					Task { await model.openListening(action, using: { await openURL.openAndWait($0) }) }
 				}
@@ -429,6 +527,46 @@ private struct PlayerSourceLine: View {
 		.accessibilityLabel(source.line)
 		.accessibilityAddTraits(.isLink)
 		.accessibilityIdentifier(PlayerMetrics.sourceIdentifier)
+	}
+}
+
+/// TRA-854 (plan player-audio-preview, D4 and D5): "Extrait avec l’aimable autorisation d’iTunes", then the
+/// Apple Music mark and the outgoing arrow, as one link to the track's Apple Music page. It is a condition of
+/// the excerpt's licence, so it is drawn whenever the excerpt exists. The target is `link.appleURL`, which
+/// `PreviewLink` took from `AppleURL` (host checked), never a string. The text is a constant; the track name
+/// only reaches VoiceOver, through `oneLine`.
+private struct PlayerPreviewAttribution: View {
+	let link: PreviewLink
+	let open: (URL) -> Void
+
+	var body: some View {
+		let outset = PlayerMetrics.previewAttributionTouchOutset
+		Button(action: { open(link.appleURL) }) {
+			HStack(spacing: PlayerNowBarMetrics.markSpacing) {
+				Track1Text(PreviewLink.attributionLabel, role: PlayerMetrics.previewAttributionRole, verbatim: true)
+					.foregroundStyle(PlayerMetrics.previewAttributionColor)
+					.lineLimit(2)
+					.multilineTextAlignment(.leading)
+				Image(StreamingButton.logoName(for: .appleMusic))
+					.resizable()
+					.scaledToFit()
+					.frame(width: PlayerNowBarMetrics.logoSize, height: PlayerNowBarMetrics.logoSize)
+					.accessibilityHidden(true)
+				// The Figma arrow of the Now bar is `arrow-down-right` flipped vertically.
+				Track1Icon(.arrowDownRight, color: PlayerNowBarMetrics.arrowColor, size: PlayerNowBarMetrics.arrowSize)
+					.scaleEffect(x: 1, y: -1)
+			}
+			.frame(width: PlayerMetrics.columnWidth, alignment: .leading)
+			// Vertical only, as the source line: a horizontal outset moves the frame VoiceOver and the UI tests
+			// read (2026-11-26, ios-check, TRA-826).
+			.padding(.vertical, outset)
+			.contentShape(Rectangle())
+			.padding(.vertical, -outset)
+		}
+		.buttonStyle(.plain)
+		.accessibilityLabel(PlayerView.attributionAccessibilityLabel(for: link))
+		.accessibilityAddTraits(.isLink)
+		.accessibilityIdentifier(PlayerMetrics.previewAttributionIdentifier)
 	}
 }
 

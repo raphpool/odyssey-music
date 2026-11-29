@@ -325,6 +325,161 @@ final class PlayerViewTests: XCTestCase {
 		XCTAssertEqual(PlayerView.oneLine("A\u{202E}B\nC  D\t"), "AB C D")
 	}
 
+	// MARK: - Excerpt (TRA-854)
+
+	/// `PreviewLink` has no memberwise initializer: decode it, as the app does. JSON-encoded, so that a name
+	/// with line breaks reaches the model the way a network response carries it.
+	private func link(trackName: String = "Windowlicker") throws -> PreviewLink {
+		let body: [String: String] = [
+			"url": "https://audio-ssl.itunes.apple.com/a/b.m4a", "apple_url": "https://music.apple.com/fr/album/x/1",
+			"track_name": trackName, "source": "itunes",
+		]
+		return try JSONDecoder().decode(PreviewLink.self, from: JSONSerialization.data(withJSONObject: body))
+	}
+
+	/// One model per reader: the engine's event stream serves one model, so a reader never builds a second one.
+	func testAReaderMakesOneExcerptModelAndOnlyForAnExcerpt() async throws {
+		let excerpt = try link()
+		let (model, _, task) = try await loading()
+
+		XCTAssertTrue(PlayerView.startsExcerpt(current: nil, preview: excerpt))
+		XCTAssertFalse(PlayerView.startsExcerpt(current: nil, preview: nil))
+		XCTAssertFalse(PlayerView.startsExcerpt(current: model, preview: excerpt), "Not again for the same reader.")
+		await finish(task)
+	}
+
+	func testTheAttributionLineHasTheContractIdentifierRoleAndColour() {
+		XCTAssertEqual(Metrics.previewAttributionIdentifier, "player-preview-attribution")
+		XCTAssertEqual(Metrics.previewAttributionRole, .bodySmall)
+		XCTAssertEqual(rgba(Metrics.previewAttributionColor), [0xF6, 0xE9, 0xD8, 0xFF])
+		XCTAssertEqual(rgba(Metrics.previewAttributionColor), rgba(Track1Tokens.colorTextPrimary))
+		XCTAssertEqual(Metrics.previewAttributionTouchOutset, (44 - 18) / 2, "44 pt on a line of 18.")
+	}
+
+	/// Genre and label have no bar, so no line; a track without an excerpt has none either.
+	func testTheExcerptIsShownOnlyWithABarAndAnExcerpt() throws {
+		let excerpt = try link()
+		let actions = ListeningActions.actions(for: .artist, name: "Cosmogramma", links: nil)
+		let none = ListeningActions.actions(for: .genre, name: "Ambient", links: nil)
+
+		XCTAssertTrue(none.isEmpty, "A genre has no action.")
+		XCTAssertFalse(PlayerView.showsPreview(actions: [], preview: excerpt))
+		XCTAssertFalse(PlayerView.showsPreview(actions: none, preview: excerpt))
+		XCTAssertFalse(PlayerView.showsPreview(actions: actions, preview: nil))
+		XCTAssertTrue(PlayerView.showsPreview(actions: actions, preview: excerpt))
+	}
+
+	/// What the line is made of: the licence wording, and an Apple Music page that `PreviewLink` checked.
+	/// The tap itself (`open(link.appleURL)`) has no unit seam: the UI test of TRA-855 covers it.
+	func testTheAttributionLineUsesTheLicenceWordingAndAValidatedAppleMusicPage() throws {
+		let excerpt = try link()
+		XCTAssertEqual(excerpt.appleURL.host, "music.apple.com")
+		XCTAssertEqual(PreviewLink.attributionLabel, "Extrait avec l’aimable autorisation d’iTunes")
+	}
+
+	/// 2026-11-29 (TRA-854 decision 3): the track name is third-party data, and VoiceOver reads it aloud.
+	func testVoiceOverReadsTheTrackNameOnOneLineWithoutBidiControls() throws {
+		let excerpt = try link(trackName: "Wind\nowlicker\u{202E}\t Live\r\n")
+		XCTAssertTrue(excerpt.attributionAccessibilityLabel.contains("\n"), "The sample must tell the raw label.")
+
+		let label = PlayerView.attributionAccessibilityLabel(for: excerpt)
+		XCTAssertEqual(
+			label, "Extrait avec l’aimable autorisation d’iTunes. Écouter Wind owlicker Live sur Apple Music")
+		for forbidden in ["\n", "\r", "\t", "\u{202E}"] {
+			XCTAssertFalse(label.contains(forbidden), "U+\(forbidden.unicodeScalars.first?.value ?? 0)")
+		}
+	}
+
+	/// The sentence is the Core one: a clean name must not make the two drift apart.
+	func testACleanTrackNameGivesTheCoreAccessibilityLabel() throws {
+		let excerpt = try link(trackName: "Windowlicker")
+		let label = PlayerView.attributionAccessibilityLabel(for: excerpt)
+		XCTAssertEqual(label, excerpt.attributionAccessibilityLabel)
+	}
+
+	func testATrackNameWithNothingLeftIsLeftOutOfTheLabel() throws {
+		let excerpt = try link(trackName: "\u{202E}\u{2066}")
+		XCTAssertEqual(
+			PlayerView.attributionAccessibilityLabel(for: excerpt),
+			"Extrait avec l’aimable autorisation d’iTunes. Écouter sur Apple Music")
+	}
+
+	/// The session plays in silent mode and mixes with other audio: leaving the scene must silence the excerpt.
+	func testLeavingTheActiveSceneWhilePlayingPausesTheExcerpt() async throws {
+		for phase in [ScenePhase.inactive, .background] {
+			let (model, engine, task) = try await playing()
+			PlayerView.sceneChanged(to: phase, playback: model)
+
+			XCTAssertEqual(model.state, .paused, "\(phase)")
+			XCTAssertEqual(engine.commands.last, "pause", "\(phase)")
+			await finish(task)
+		}
+	}
+
+	func testStayingInTheActiveSceneLeavesTheExcerptPlaying() async throws {
+		let (model, engine, task) = try await playing()
+		PlayerView.sceneChanged(to: .active, playback: model)
+
+		XCTAssertEqual(model.state, .playing)
+		XCTAssertEqual(engine.commands, ["load https://audio-ssl.itunes.apple.com/a/b.m4a", "play"])
+		await finish(task)
+	}
+
+	func testLeavingTheActiveSceneWhileLoadingCancelsTheAutoplay() async throws {
+		let (model, engine, task) = try await loading()
+		PlayerView.sceneChanged(to: .inactive, playback: model)
+		engine.emit(.readyToPlay)
+		await waitUntil { model.state == .paused }
+
+		XCTAssertFalse(engine.commands.contains("play"), "A tap can start it, nothing else.")
+		await finish(task)
+	}
+
+	func testTheReaderGoneStopsTheExcerptAndReleasesTheAudio() async throws {
+		let (model, engine, task) = try await playing()
+		PlayerView.readerDisappeared(playback: model)
+
+		XCTAssertEqual(model.state, .idle)
+		XCTAssertEqual(engine.commands.last, "stop")
+		await finish(task)
+	}
+
+	func testWithoutAnExcerptTheSceneAndTheDisappearanceDoNothing() {
+		PlayerView.sceneChanged(to: .background, playback: nil)
+		PlayerView.readerDisappeared(playback: nil)
+	}
+
+	private func loading() async throws -> (PreviewPlaybackModel, RecordingPreviewEngine, Task<Void, Never>) {
+		let engine = RecordingPreviewEngine()
+		let model = PreviewPlaybackModel(link: try link(), engine: engine)
+		let task = Task { await model.start() }
+		await waitUntil { model.state == .loading }
+		return (model, engine, task)
+	}
+
+	private func playing() async throws -> (PreviewPlaybackModel, RecordingPreviewEngine, Task<Void, Never>) {
+		let (model, engine, task) = try await loading()
+		engine.emit(.readyToPlay)
+		await waitUntil { model.state == .playing }
+		return (model, engine, task)
+	}
+
+	/// Ends the task that runs `start()` by cancelling it.
+	private func finish(_ task: Task<Void, Never>) async {
+		task.cancel()
+		await task.value
+	}
+
+	private func waitUntil(
+		_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line
+	) async {
+		for _ in 0..<400 {
+			if condition() { return }
+			try? await Task.sleep(nanoseconds: 5_000_000)
+		}
+		XCTFail("The awaited condition never became true.", file: file, line: line)
+	}
+
 	// MARK: - States and back
 
 	func testEachStateGetsItsScreenAndAFailedNodeCanBeRetried() throws {
@@ -366,4 +521,26 @@ final class PlayerViewTests: XCTestCase {
 
 		XCTAssertFalse(text.contains("player-share"))
 	}
+}
+
+/// Records every command and emits engine events on demand: the audio boundary, which the app does not own.
+@MainActor
+private final class RecordingPreviewEngine: PreviewEngine {
+	var isOtherAudioPlaying = false
+	private(set) var commands = [String]()
+	let events: AsyncStream<PreviewEngineEvent>
+	private let continuation: AsyncStream<PreviewEngineEvent>.Continuation
+
+	init() {
+		let pair = AsyncStream.makeStream(of: PreviewEngineEvent.self)
+		events = pair.stream
+		continuation = pair.continuation
+	}
+
+	func emit(_ event: PreviewEngineEvent) { continuation.yield(event) }
+
+	func load(_ url: URL) { commands.append("load \(url.absoluteString)") }
+	func play() { commands.append("play") }
+	func pause() { commands.append("pause") }
+	func stop() { commands.append("stop") }
 }
