@@ -20,6 +20,7 @@ import { isAllowedImageUrl } from "./images/hosts.js";
 import { nameMatchScore } from "./text-match.js";
 
 const SEARCH_URL = "https://itunes.apple.com/search";
+const LOOKUP_URL = "https://itunes.apple.com/lookup";
 const REQUEST_TIMEOUT_MS = 5000;
 
 interface ITunesResult {
@@ -394,4 +395,64 @@ export function isAllowedPreviewUrl(raw: string): boolean {
 	if (parsed.username !== "" || parsed.password !== "" || parsed.port !== "") return false;
 	const host = parsed.hostname;
 	return PREVIEW_HOST_SUFFIXES.some((suffix) => host.length > suffix.length && host.endsWith(suffix));
+}
+
+export interface AppleAlbumSong {
+	trackId: number;
+	trackName: string;
+	/** music.apple.com song page (trackViewUrl through cleanAppleUrl). */
+	url: string;
+	discNumber: number;
+	trackNumber: number;
+	/** Accepted by isAllowedPreviewUrl. Songs without one are not listed. */
+	previewUrl: string;
+}
+
+const albumSongSchema = z.object({
+	wrapperType: z.literal("track"),
+	trackId: z.number().int().positive(),
+	trackName: z.string().min(1),
+	trackViewUrl: z.string(),
+	discNumber: z.number().int().positive(),
+	trackNumber: z.number().int().positive(),
+	previewUrl: z.string(),
+});
+
+/**
+ * The songs of an album with a usable preview, from `/lookup?id=<collectionId>&entity=song`, sorted by
+ * disc then track. The same response also holds the collection row (wrapperType "collection"), which is
+ * not a song and is ignored. Songs whose preview or Apple page fails validation are left out rather than
+ * listed without a preview: the caller wants something to play.
+ *
+ * The response is third-party data, schema-checked row by row like `lookupVerifiedAlbumArt`. Returns []
+ * on an invalid id, an HTTP error, a malformed body, a timeout or a network failure; never throws.
+ */
+export async function lookupAlbumSongs(
+	collectionId: number,
+	fetchImpl: typeof fetch = fetch,
+): Promise<AppleAlbumSong[]> {
+	if (!Number.isSafeInteger(collectionId) || collectionId <= 0) return [];
+	const url = `${LOOKUP_URL}?id=${collectionId}&entity=song`;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+	try {
+		const r = await fetchImpl(url, { signal: controller.signal });
+		if (!r.ok) return [];
+		const body = albumSearchResponseSchema.safeParse(await r.json());
+		if (!body.success) return [];
+		const songs: AppleAlbumSong[] = [];
+		for (const raw of body.data.results) {
+			const parsed = albumSongSchema.safeParse(raw);
+			if (!parsed.success) continue;
+			const { trackId, trackName, trackViewUrl, discNumber, trackNumber, previewUrl } = parsed.data;
+			const pageUrl = cleanAppleUrl(trackViewUrl);
+			if (!pageUrl || !isAllowedPreviewUrl(previewUrl)) continue;
+			songs.push({ trackId, trackName, url: pageUrl, discNumber, trackNumber, previewUrl });
+		}
+		return songs.sort((a, b) => a.discNumber - b.discNumber || a.trackNumber - b.trackNumber);
+	} catch {
+		return [];
+	} finally {
+		clearTimeout(timer);
+	}
 }

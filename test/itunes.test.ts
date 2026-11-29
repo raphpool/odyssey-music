@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	canonicalName,
 	isAllowedPreviewUrl,
+	lookupAlbumSongs,
 	lookupVerifiedAlbumArt,
 	searchAppleEntities,
 } from "../src/itunes.js";
@@ -482,6 +483,129 @@ describe("searchAppleEntities: previewUrl and collectionId", () => {
 		]);
 		const [a] = await searchAppleEntities("album", "Windowlicker");
 		expect(a).not.toHaveProperty("collectionId");
+	});
+});
+
+describe("lookupAlbumSongs", () => {
+	const PREVIEW = "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/a/b/c.m4a";
+	const track = (
+		trackId: number,
+		discNumber: number,
+		trackNumber: number,
+		extra: Record<string, unknown> = {},
+	) => ({
+		wrapperType: "track",
+		kind: "song",
+		trackId,
+		trackName: `Track ${trackId}`,
+		collectionId: 281953326,
+		trackViewUrl: `https://music.apple.com/us/album/x/281953326?i=${trackId}&uo=4`,
+		discNumber,
+		trackNumber,
+		previewUrl: PREVIEW,
+		...extra,
+	});
+	const collection = { wrapperType: "collection", collectionId: 281953326, collectionName: "Windowlicker" };
+	const lookup = (results: unknown) =>
+		routedFetch([["itunes.apple.com/lookup", () => jsonResponse({ resultCount: 0, results })]]);
+
+	it("asks /lookup for the songs of the collection, exactly", async () => {
+		const f = lookup([]);
+		await lookupAlbumSongs(281953326, f);
+		expect(f.calls).toEqual(["https://itunes.apple.com/lookup?id=281953326&entity=song"]);
+	});
+
+	it("lists songs sorted by disc then track, drops the collection row and songs without a preview", async () => {
+		const f = lookup([
+			collection,
+			track(2, 1, 2),
+			track(1, 1, 1),
+			track(3, 2, 1, { previewUrl: undefined }),
+			track(4, 2, 2),
+		]);
+		await expect(lookupAlbumSongs(281953326, f)).resolves.toEqual([
+			{
+				trackId: 1,
+				trackName: "Track 1",
+				url: "https://music.apple.com/us/album/x/281953326?i=1",
+				discNumber: 1,
+				trackNumber: 1,
+				previewUrl: PREVIEW,
+			},
+			{
+				trackId: 2,
+				trackName: "Track 2",
+				url: "https://music.apple.com/us/album/x/281953326?i=2",
+				discNumber: 1,
+				trackNumber: 2,
+				previewUrl: PREVIEW,
+			},
+			{
+				trackId: 4,
+				trackName: "Track 4",
+				url: "https://music.apple.com/us/album/x/281953326?i=4",
+				discNumber: 2,
+				trackNumber: 2,
+				previewUrl: PREVIEW,
+			},
+		]);
+	});
+
+	it("ignores a wrapperType other than track, even when the row looks like a song", async () => {
+		const f = lookup([track(1, 1, 1, { wrapperType: "collection" }), track(2, 1, 2)]);
+		const songs = await lookupAlbumSongs(281953326, f);
+		expect(songs.map((s) => s.trackId)).toEqual([2]);
+	});
+
+	it("drops a song whose preview or page URL is not acceptable, and keeps the others", async () => {
+		const f = lookup([
+			track(1, 1, 1, { previewUrl: "http://audio-ssl.itunes.apple.com/x.m4a" }),
+			track(2, 1, 2, { previewUrl: "https://evil.example/x.m4a" }),
+			track(3, 1, 3, { trackViewUrl: "https://evil.example/song" }),
+			track(4, 1, 4),
+		]);
+		const songs = await lookupAlbumSongs(281953326, f);
+		expect(songs.map((s) => s.trackId)).toEqual([4]);
+	});
+
+	it("skips malformed rows without losing the valid ones", async () => {
+		const f = lookup([
+			null,
+			"text",
+			{ wrapperType: "track" },
+			track(1, 1, 1, { trackNumber: "one" }),
+			track(2, 1, 2),
+		]);
+		const songs = await lookupAlbumSongs(281953326, f);
+		expect(songs.map((s) => s.trackId)).toEqual([2]);
+	});
+
+	it.each([{ results: "nope" }, {}, [], "html", null])(
+		"returns [] on a malformed body (%j)",
+		async (body) => {
+			const f = routedFetch([["itunes.apple.com/lookup", () => jsonResponse(body)]]);
+			await expect(lookupAlbumSongs(281953326, f)).resolves.toEqual([]);
+		},
+	);
+
+	it("returns [] on an HTTP error", async () => {
+		const f = routedFetch([["itunes.apple.com/lookup", () => new Response("", { status: 500 })]]);
+		await expect(lookupAlbumSongs(281953326, f)).resolves.toEqual([]);
+	});
+
+	it("returns [] when fetch rejects", async () => {
+		const boom = vi.fn(async () => {
+			throw new Error("offline");
+		});
+		await expect(lookupAlbumSongs(281953326, boom as unknown as typeof fetch)).resolves.toEqual([]);
+	});
+
+	it("does not ask for a collection id that cannot be one", async () => {
+		const f = lookup([track(1, 1, 1)]);
+		for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+			await expect(lookupAlbumSongs(bad, f)).resolves.toEqual([]);
+		}
+		expect(f.calls).toEqual([]);
 	});
 });
 
