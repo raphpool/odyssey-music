@@ -17,7 +17,10 @@
  *                              only — MB has no streaming rels on release-groups
  *                              or recordings), Apple Music from iTunes Search.
  *                              Cached in a sidecar, misses included. Genres and
- *                              labels answer 200 with null links.
+ *                              labels answer 200 with null links. Never carries the
+ *                              audio preview: the sidecar is shared with
+ *                              /mobile/v1/nodes/:id/links (TRA-852), which stores
+ *                              one, and toWebLinksResponse whitelists it out (TRA-863).
  *   POST /materialize        → body {type, name, disambiguator?} → runs agent,
  *                              writes to cache, returns the node + metrics.
  *                              Same-slug concurrent requests share one in-flight run.
@@ -351,7 +354,8 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
 	}
 	// GET /links/:slug → {spotify, apple, sources} for artist/project/track.
 	// Resolved on demand (MusicBrainz url-rels for artist Spotify, iTunes for
-	// Apple Music) and cached in a sidecar, misses included.
+	// Apple Music) and cached in a sidecar, misses included. No audio preview here:
+	// previews are served by the mobile route only (TRA-852, TRA-863).
 	if (req.method === "GET" && path.startsWith("/links/")) {
 		let raw: string;
 		try {
