@@ -27,6 +27,30 @@ public enum URLValidation {
 		return url
 	}
 
+	/// Strict subdomains only, lowercase compare: "audio-ssl.itunes.apple.com" yes, "itunes.apple.com" no.
+	/// Every suffix starts with a dot, so the bare domain and "evilmzstatic.com" never match.
+	public static let previewHostSuffixes = [".itunes.apple.com", ".mzstatic.com"]
+
+	/// `publicHTTPSURL(from:)` whose host ends with one of `previewHostSuffixes` and is longer than it.
+	public static func previewAssetURL(from value: String) -> URL? {
+		guard let url = publicHTTPSURL(from: value), let host = url.host?.lowercased() else { return nil }
+		// `URL.host` is percent-decoded: a suffix match alone would accept "evil%2f.mzstatic.com", and
+		// "evil.example%2e.itunes.apple.com" decodes to a host with an empty label. 2026-11-29 (TRA-848,
+		// ios-check): the first version only checked the characters, so that host and a punycode label
+		// ("xn--udio-43d.mzstatic.com", a Cyrillic lookalike) were accepted.
+		let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+		guard labels.allSatisfy(isPlainHostLabel) else { return nil }
+		let isPreviewHost = previewHostSuffixes.contains { host.hasSuffix($0) && host.count > $0.count }
+		return isPreviewHost ? url : nil
+	}
+
+	/// A non-empty label of ASCII letters, digits and hyphens that is not punycode. Apple's preview hosts
+	/// are plain ASCII names, so anything else is refused rather than interpreted.
+	private static func isPlainHostLabel(_ label: Substring) -> Bool {
+		guard !label.isEmpty, !label.hasPrefix("xn--") else { return false }
+		return label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+	}
+
 	private static func isPrivateHost(_ hostname: String) -> Bool {
 		let host = hostname.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
 			.trimmingCharacters(in: CharacterSet(charactersIn: "."))
