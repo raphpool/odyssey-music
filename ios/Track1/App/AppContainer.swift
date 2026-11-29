@@ -19,6 +19,8 @@ final class AppContainer {
 	/// The boundary the scheduler and the opt-in screen share: the system center, or a fake under UI tests.
 	let reminderCenter: any ReminderCenter
 	let reminderPrompt: ReminderPromptFlag
+	/// One engine per reader, built when the reader opens: the real one, or a silent fake under UI tests.
+	let makePreviewEngine: @MainActor () -> any PreviewEngine
 	let onboardingCatalog: (@Sendable () async -> APIResult<Catalog>)?
 	/// The disk snapshot of the genres the Genres tab reads; nil without API configuration.
 	let genreCatalog: GenreCatalogStore?
@@ -31,6 +33,10 @@ final class AppContainer {
 			let processInfo = ProcessInfo.processInfo
 			let fakeCenter = UITestFixtureReaders.reminderCenter(environment: processInfo.environment)
 			center = fakeCenter ?? SystemReminderCenter()
+			let environment = processInfo.environment
+			makePreviewEngine = {
+				UITestFixtureReaders.previewEngine(environment: environment) ?? AVPreviewEngine()
+			}
 			reminderPrompt = ReminderPromptFlag(
 				resetBeforeUse: processInfo.arguments.contains("-track1-reset-reminder-prompt"))
 			let localStore = LocalStore(
@@ -54,6 +60,7 @@ final class AppContainer {
 			}
 		#else
 			center = SystemReminderCenter()
+			makePreviewEngine = { AVPreviewEngine() }
 			reminderPrompt = ReminderPromptFlag()
 			let localStore = LocalStore()
 			let resetProfile = false

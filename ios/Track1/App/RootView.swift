@@ -30,6 +30,7 @@ struct RootView: View {
 							profileStore: container.profileStore,
 							reminderCenter: container.reminderCenter,
 							reminderPrompt: container.reminderPrompt,
+							makePreviewEngine: container.makePreviewEngine,
 							recentNodes: container.recentNodes,
 							dailyRecommendationStore: container.dailyRecommendationStore
 						)
@@ -57,6 +58,7 @@ private struct ApplicationTabs: View {
 	let profileStore: ProfileStore
 	let reminderCenter: any ReminderCenter
 	let reminderPrompt: ReminderPromptFlag
+	let makePreviewEngine: @MainActor () -> any PreviewEngine
 	let recentNodes: RecentNodesStore
 	let dailyRecommendationStore: DailyRecommendationStore
 	@Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -267,6 +269,7 @@ private struct ApplicationTabs: View {
 									recordEvent: { analytics.record($0) }
 								),
 								imageStore: imageStore,
+								makePreviewEngine: makePreviewEngine,
 								safeAreaBottom: windowSafeAreaBottom,
 								onBack: { router.pop(in: .today) }
 							)
@@ -421,22 +424,30 @@ private struct ProfileRecoveryView: View {
 /// appeared. `NodeView` holds its model in `@State` for the same reason.
 private struct PlayerDestination: View {
 	@State private var model: NodeViewModel
+	/// Kept with the model, for the same reason: `State` keeps the first engine and drops the ones the next runs
+	/// of the destination closure build. An engine is inert until `load`, so a dropped one costs nothing.
+	@State private var previewEngine: any PreviewEngine
 	private let imageStore: NodeImageStore<UIImage>
 	private let safeAreaBottom: CGFloat
 	private let onBack: () -> Void
 
+	@MainActor
 	init(
-		model: NodeViewModel, imageStore: NodeImageStore<UIImage>, safeAreaBottom: CGFloat,
+		model: NodeViewModel, imageStore: NodeImageStore<UIImage>,
+		makePreviewEngine: @MainActor () -> any PreviewEngine, safeAreaBottom: CGFloat,
 		onBack: @escaping () -> Void
 	) {
 		_model = State(initialValue: model)
+		_previewEngine = State(initialValue: makePreviewEngine())
 		self.imageStore = imageStore
 		self.safeAreaBottom = safeAreaBottom
 		self.onBack = onBack
 	}
 
 	var body: some View {
-		PlayerView(model: model, imageStore: imageStore, safeAreaBottom: safeAreaBottom, onBack: onBack)
+		PlayerView(
+			model: model, imageStore: imageStore, previewEngine: previewEngine, safeAreaBottom: safeAreaBottom,
+			onBack: onBack)
 	}
 }
 

@@ -137,16 +137,19 @@ struct PlayerView: View {
 
 	private let model: NodeViewModel
 	private let imageStore: NodeImageStore<UIImage>
+	/// Held, not used yet: the cover drives it from TRA-854.
+	private let previewEngine: any PreviewEngine
 	private let safeAreaBottom: CGFloat
 	let onBack: () -> Void
 
 	/// `safeAreaBottom` is the window's, as `RootView` reads it for the tab bar.
 	init(
-		model: NodeViewModel, imageStore: NodeImageStore<UIImage>, safeAreaBottom: CGFloat,
-		onBack: @escaping () -> Void
+		model: NodeViewModel, imageStore: NodeImageStore<UIImage>, previewEngine: any PreviewEngine,
+		safeAreaBottom: CGFloat, onBack: @escaping () -> Void
 	) {
 		self.model = model
 		self.imageStore = imageStore
+		self.previewEngine = previewEngine
 		self.safeAreaBottom = safeAreaBottom
 		self.onBack = onBack
 	}

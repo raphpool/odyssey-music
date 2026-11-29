@@ -28,6 +28,14 @@
 			}
 		}
 
+		/// The fake audio engine, with the same activation as `make(environment:)`: a run that serves fixtures must
+		/// not stream a real excerpt. Nil when neither variable is present, so the caller keeps `AVPreviewEngine`.
+		@MainActor
+		static func previewEngine(environment: [String: String]) -> (any PreviewEngine)? {
+			guard environment[catalogKey] != nil || environment[fixturesKey] != nil else { return nil }
+			return UITestPreviewEngine()
+		}
+
 		/// Returns nil when neither variable is present, so the caller keeps the live readers.
 		static func make(environment: [String: String]) -> ContentReaders? {
 			let catalogJSON = environment[catalogKey]
@@ -145,6 +153,31 @@
 			pending.removeAll { $0 == identifier }
 			pending.append(identifier)
 		}
+	}
+
+	/// An engine with no sound and no network: `load` is ready at once and the excerpt never ends, so a journey
+	/// can drive the player controls without waiting on, or depending on, a real stream.
+	@MainActor
+	final class UITestPreviewEngine: PreviewEngine {
+		let events: AsyncStream<PreviewEngineEvent>
+		private let continuation: AsyncStream<PreviewEngineEvent>.Continuation
+
+		/// Fixed: a UI test must not depend on what the simulator host happens to play.
+		var isOtherAudioPlaying: Bool { false }
+
+		init() {
+			let (events, continuation) = AsyncStream.makeStream(of: PreviewEngineEvent.self)
+			self.events = events
+			self.continuation = continuation
+		}
+
+		func load(_ url: URL) {
+			continuation.yield(.readyToPlay)
+		}
+
+		func play() {}
+		func pause() {}
+		func stop() {}
 	}
 
 	/// The parsed `TRACK1_UI_TEST_FIXTURES_JSON`. Bodies stay as raw JSON and are decoded per call, so one

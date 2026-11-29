@@ -350,7 +350,10 @@ final class PlayerViewTests: XCTestCase {
 			identity: identity, context: .independent(source: .home), readNode: { _ in .notModified(etag: "x") })
 		let store = NodeImageStore<UIImage>(readImage: { _ in .notModified(etag: "x") }, load: { _ in nil })
 
-		PlayerView(model: model, imageStore: store, safeAreaBottom: 34, onBack: { calls += 1 }).onBack()
+		PlayerView(
+			model: model, imageStore: store, previewEngine: AVPreviewEngine(), safeAreaBottom: 34,
+			onBack: { calls += 1 }
+		).onBack()
 
 		XCTAssertEqual(calls, 1)
 		XCTAssertEqual(Metrics.backIdentifier, "player-back")
