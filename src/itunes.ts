@@ -418,11 +418,18 @@ const albumSongSchema = z.object({
 	previewUrl: z.string(),
 });
 
+/** The largest `limit` the iTunes API accepts; its default is 50. */
+const LOOKUP_SONG_LIMIT = 200;
+
 /**
- * The songs of an album with a usable preview, from `/lookup?id=<collectionId>&entity=song`, sorted by
- * disc then track. The same response also holds the collection row (wrapperType "collection"), which is
+ * The songs of an album with a usable preview, from `/lookup?id=<collectionId>&entity=song&limit=200`,
+ * sorted by disc then track. The same response also holds the collection row (wrapperType "collection"), which is
  * not a song and is ignored. Songs whose preview or Apple page fails validation are left out rather than
  * listed without a preview: the caller wants something to play.
+ *
+ * 2026-11-29 (TRA-857, review): without `limit` the API returns 50 rows, the collection row included,
+ * so a 66-track album (collection 359492801) lost its last 16 tracks without any error. 200 is the
+ * most the API accepts: an album longer than that is still cut after its 199th track.
  *
  * The response is third-party data, schema-checked row by row like `lookupVerifiedAlbumArt`. Returns []
  * on an invalid id, an HTTP error, a malformed body, a timeout or a network failure; never throws.
@@ -432,7 +439,7 @@ export async function lookupAlbumSongs(
 	fetchImpl: typeof fetch = fetch,
 ): Promise<AppleAlbumSong[]> {
 	if (!Number.isSafeInteger(collectionId) || collectionId <= 0) return [];
-	const url = `${LOOKUP_URL}?id=${collectionId}&entity=song`;
+	const url = `${LOOKUP_URL}?id=${collectionId}&entity=song&limit=${LOOKUP_SONG_LIMIT}`;
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 	try {

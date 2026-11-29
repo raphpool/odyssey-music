@@ -512,7 +512,15 @@ describe("lookupAlbumSongs", () => {
 	it("asks /lookup for the songs of the collection, exactly", async () => {
 		const f = lookup([]);
 		await lookupAlbumSongs(281953326, f);
-		expect(f.calls).toEqual(["https://itunes.apple.com/lookup?id=281953326&entity=song"]);
+		expect(f.calls).toEqual(["https://itunes.apple.com/lookup?id=281953326&entity=song&limit=200"]);
+	});
+
+	// 2026-11-29 (TRA-857, review): the API's default limit of 50 rows cut a 66-track album at 50 songs.
+	it("returns every song of an album longer than the API's default page of 50", async () => {
+		const songs = Array.from({ length: 66 }, (_, i) => track(i + 1, Math.floor(i / 22) + 1, (i % 22) + 1));
+		const result = await lookupAlbumSongs(281953326, lookup([collection, ...songs]));
+		expect(result).toHaveLength(66);
+		expect(result.at(-1)).toMatchObject({ discNumber: 3, trackNumber: 22 });
 	});
 
 	it("lists songs sorted by disc then track, drops the collection row and songs without a preview", async () => {
