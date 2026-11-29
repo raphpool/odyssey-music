@@ -93,17 +93,15 @@ final class PreviewPlaybackTests: XCTestCase {
 		await Self.finish(task)
 	}
 
-	func testInterruptionWhilePausedDoesNothing() async throws {
-		let (model, engine, task) = try await Self.started(autoplay: false)
-		// Consumed in order: once `.paused` is seen, the interruption received while loading has been handled.
+	func testInterruptionWhilePausedSendsNoCommand() async throws {
+		let (model, engine, task) = try await Self.paused()
 		engine.emit(.interrupted)
-		engine.emit(.readyToPlay)
-		await Self.waitUntil { model.state == .paused }
-		engine.emit(.interrupted)
-		await Self.settle()
-		XCTAssertEqual(model.state, .paused)
-		XCTAssertEqual(engine.commands, ["load \(url)"])
-		await Self.finish(task)
+		// Events are consumed in order: once the failure is seen, the interruption before it was handled, and
+		// it left no `pause` command behind.
+		engine.emit(.failed)
+		await Self.waitUntil { model.state == .failed }
+		XCTAssertEqual(engine.commands, ["load \(url)", "stop"])
+		await task.value
 	}
 
 	// MARK: - start and cancellation
@@ -148,13 +146,14 @@ final class PreviewPlaybackTests: XCTestCase {
 		await task.value
 	}
 
-	func testReadyToPlayAfterFailureIsIgnored() async throws {
+	func testEventsAfterFailureAreNotConsumed() async throws {
 		let (model, engine, task) = try await Self.started()
 		engine.emit(.failed)
 		await Self.waitUntil { model.state == .failed }
-		// A failure ends the loop: `start()` returns and nothing the engine emits afterwards counts.
 		await task.value
-		engine.emit(.readyToPlay)
+		// What is observable from outside: `start()` returned and the stream has no consumer left, so it
+		// refuses the event and the model never sees it. The handler is not reachable any other way.
+		XCTAssertFalse(engine.emit(.readyToPlay))
 		XCTAssertEqual(model.state, .failed)
 		XCTAssertEqual(engine.commands, ["load \(url)", "stop"])
 	}
@@ -198,11 +197,25 @@ final class PreviewPlaybackTests: XCTestCase {
 		await task.value
 	}
 
-	func testReadyToPlayAfterStopIsIgnored() async throws {
+	func testEventsAfterStopAreNotConsumed() async throws {
 		let (model, engine, task) = try await Self.started()
 		model.stop()
 		await task.value
+		// What is observable from outside: `start()` returned and the stream has no consumer left, so it
+		// refuses the event and the model never sees it. The handler is not reachable any other way.
+		XCTAssertFalse(engine.emit(.readyToPlay))
+		XCTAssertEqual(model.state, .idle)
+		XCTAssertEqual(engine.commands, ["load \(url)", "stop"])
+	}
+
+	func testEventsBufferedBeforeStopDoNotReviveTheExcerpt() async throws {
+		let (model, engine, task) = try await Self.started()
+		// Same main-actor turn: the loop has consumed none of them when `stop()` runs. Whether the cancelled
+		// loop still delivers them or drops them, none may play the excerpt or move it out of `.idle`.
 		engine.emit(.readyToPlay)
+		engine.emit(.failed)
+		model.stop()
+		await task.value
 		XCTAssertEqual(model.state, .idle)
 		XCTAssertEqual(engine.commands, ["load \(url)", "stop"])
 	}
@@ -222,6 +235,14 @@ final class PreviewPlaybackTests: XCTestCase {
 		model.stop()
 		await task.value
 		XCTAssertEqual(engine.commands.filter { $0 == "stop" }.count, 1)
+	}
+
+	func testEngineEndingItsStreamStopsTheEngine() async throws {
+		let (model, engine, task) = try await Self.playing()
+		engine.finishEvents()
+		await task.value
+		XCTAssertEqual(model.state, .idle)
+		XCTAssertEqual(engine.commands, ["load \(url)", "play", "stop"])
 	}
 
 	func testCancellingTheStartTaskStopsTheEngine() async throws {
@@ -318,12 +339,6 @@ final class PreviewPlaybackTests: XCTestCase {
 		await task.value
 	}
 
-	/// Cedes the main actor a bounded number of times so the loop consumes what the engine already emitted.
-	/// Only for negative assertions, where no later state change can serve as a witness.
-	private static func settle() async {
-		for _ in 0..<20 { await Task.yield() }
-	}
-
 	private static func waitUntil(
 		_ condition: () async -> Bool, file: StaticString = #filePath, line: UInt = #line
 	) async {
@@ -335,7 +350,7 @@ final class PreviewPlaybackTests: XCTestCase {
 	}
 }
 
-/// Records every command and emits engine events on demand. It never finishes its stream by itself.
+/// Records every command and emits engine events on demand. It finishes its stream only on request.
 @MainActor
 private final class FakePreviewEngine: PreviewEngine {
 	var isOtherAudioPlaying = false
@@ -349,8 +364,15 @@ private final class FakePreviewEngine: PreviewEngine {
 		continuation = pair.continuation
 	}
 
-	func emit(_ event: PreviewEngineEvent) {
-		continuation.yield(event)
+	func finishEvents() {
+		continuation.finish()
+	}
+
+	/// False once the stream has no consumer left (the loop's task ended or was cancelled).
+	@discardableResult
+	func emit(_ event: PreviewEngineEvent) -> Bool {
+		if case .terminated = continuation.yield(event) { return false }
+		return true
 	}
 
 	func load(_ url: URL) { commands.append("load \(url.absoluteString)") }

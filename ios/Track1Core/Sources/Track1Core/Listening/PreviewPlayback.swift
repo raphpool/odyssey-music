@@ -57,7 +57,7 @@ public final class PreviewPlaybackModel {
 		self.mayAutoplay = autoplay
 	}
 
-	/// load(link.url), then consumes `events` until stop() or the task is cancelled.
+	/// load(link.url), then consumes `events` until stop(), the task is cancelled or the engine ends its stream.
 	public func start() async {
 		guard !hasStarted, !isStopped else { return }
 		hasStarted = true
@@ -76,8 +76,9 @@ public final class PreviewPlaybackModel {
 		} onCancel: {
 			loop.cancel()
 		}
-		// The player left while the excerpt was loading or playing: release the engine.
-		if Task.isCancelled { stop() }
+		// The player left (cancellation) or the engine ended its stream: release the engine unless it already
+		// failed. A no-op after `stop()`.
+		if state != .failed { stop() }
 	}
 
 	/// playing → pause(); paused/ended → play(); idle/loading/failed → nothing.
@@ -124,8 +125,8 @@ public final class PreviewPlaybackModel {
 	}
 
 	private func handle(_ event: PreviewEngineEvent) {
-		// After stop() or a failure the engine is released: a late event must not revive the excerpt.
-		guard !isStopped, state != .failed else { return }
+		// After stop() the state is `.idle`: a late `failed` must not turn it into `.failed`.
+		guard !isStopped else { return }
 		switch event {
 		case .readyToPlay:
 			guard state == .loading else { return }
