@@ -4,7 +4,8 @@ import XCTest
 
 @testable import Track1
 
-/// The glyph-to-symbol table is the list of the Icon doc `170:78` (read 2026-10-13), in its order.
+/// The glyph-to-symbol table is the list of the Icon doc `170:78` (read 2026-10-13), in its order, then
+/// `pause` (TRA-854), which the doc does not list.
 final class Track1IconTests: XCTestCase {
 	private let symbols: [(glyph: Track1Icon.Glyph, name: String)] = [
 		(.check, "checkmark"),
@@ -17,10 +18,11 @@ final class Track1IconTests: XCTestCase {
 		(.play, "play.fill"),
 		(.search, "magnifyingglass"),
 		(.arrowDownRight, "arrow.down.right"),
+		(.pause, "pause.fill"),
 	]
 
 	func testEveryGlyphIsItsSFSymbol() {
-		XCTAssertEqual(symbols.count, 10)
+		XCTAssertEqual(symbols.count, 11)
 		XCTAssertEqual(Track1Icon.Glyph.allCases, symbols.map(\.glyph))
 		for (glyph, name) in symbols {
 			XCTAssertEqual(glyph.systemName, name, "\(glyph)")

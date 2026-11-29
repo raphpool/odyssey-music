@@ -33,6 +33,13 @@ enum PlayerNowBarMetrics {
 	static let markSpacing: CGFloat = 4.4
 	static let minimumTouchTarget = Track1Tokens.sizeControlMedium
 
+	/// TRA-854 (plan player-audio-preview, D4 and Q8), no Figma node: the excerpt control sits over the cover.
+	static let previewToggleIdentifier = "player-preview-toggle"
+	/// SF Symbol over the 30.881 pt cover: 14 pt, `colorIconPrimary`, on a `colorGlassPill` veil.
+	static let previewGlyphSize: CGFloat = 14
+	static let previewVeil = Track1Tokens.colorGlassPill
+	static let previewVeilSize: CGFloat = 22
+
 	static var serviceVisualSize: CGSize {
 		CGSize(width: logoSize + markSpacing + arrowSize, height: max(logoSize, arrowSize))
 	}
@@ -52,13 +59,17 @@ struct PlayerNowBar: View {
 	private let artist: String?
 	private let cover: Image?
 	private let isOpening: Bool
+	private let previewState: PreviewPlaybackState?
+	private let togglePreview: (() -> Void)?
 	private let open: (ListeningAction) -> Void
 
 	/// Apple Music, then Spotify, whatever the order `ListeningActions` returns.
 	let buttonActions: [ListeningAction]
 
+	/// `previewState` and `togglePreview` are nil when the node has no excerpt: the cover is then decorative.
 	init(
 		title: String, artist: String?, cover: Image?, actions: [ListeningAction], isOpening: Bool,
+		previewState: PreviewPlaybackState? = nil, togglePreview: (() -> Void)? = nil,
 		open: @escaping (ListeningAction) -> Void
 	) {
 		self.title = title
@@ -66,7 +77,36 @@ struct PlayerNowBar: View {
 		self.cover = cover
 		self.buttonActions = StreamingBar.ordered(actions)
 		self.isOpening = isOpening
+		self.previewState = previewState
+		self.togglePreview = togglePreview
 		self.open = open
+	}
+
+	/// nil → the cover is decorative as before. Else the glyph: `.playing` shows `.pause`, `.paused` and
+	/// `.ended` show `.play`, and the other states draw no control.
+	static func previewGlyph(for state: PreviewPlaybackState?) -> Track1Icon.Glyph? {
+		switch state {
+		case .playing: .pause
+		case .paused, .ended: .play
+		case .idle, .loading, .failed, nil: nil
+		}
+	}
+
+	private typealias PreviewControl = (state: PreviewPlaybackState, glyph: Track1Icon.Glyph, label: String)
+
+	/// What the cover control needs; nil when none is drawn.
+	private var previewControl: PreviewControl? {
+		guard togglePreview != nil, let state = previewState else { return nil }
+		guard let glyph = Self.previewGlyph(for: state) else { return nil }
+		guard let label = PreviewPlaybackModel.controlLabel(for: state) else { return nil }
+		return (state, glyph, label)
+	}
+
+	var showsPreviewControl: Bool { previewControl != nil }
+
+	/// What a tap on the cover does. It is not gated by `isOpening`: only the outgoing links wait for it.
+	func activatePreview() {
+		togglePreview?()
 	}
 
 	/// `nil` for a missing or blank artist: an empty line would still take 18 pt.
@@ -75,7 +115,7 @@ struct PlayerNowBar: View {
 		return artist
 	}
 
-	/// While a link opens, a second tap must not open it twice.
+	/// While a link opens, a second tap must not open it twice. The excerpt control is not a link: it stays on.
 	var buttonsAreDisabled: Bool { isOpening }
 
 	/// The action title ("Écouter sur ..." or "Rechercher sur ...") tells an exact link from a search.
@@ -88,7 +128,10 @@ struct PlayerNowBar: View {
 			coverView
 			textBlock
 			ForEach(buttonActions, id: \.provider) { action in
+				// Disabled one by one, not as a whole: the bar also holds the excerpt control, which a link that is
+				// opening must not freeze.
 				PlayerOpenButton(action: action) { open(action) }
+					.disabled(buttonsAreDisabled)
 			}
 		}
 		.padding(.horizontal, PlayerNowBarMetrics.horizontalPadding)
@@ -99,17 +142,47 @@ struct PlayerNowBar: View {
 			flatFill: PlayerNowBarMetrics.fill,
 			in: RoundedRectangle(cornerRadius: PlayerNowBarMetrics.cornerRadius, style: .continuous)
 		)
-		.disabled(buttonsAreDisabled)
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier(PlayerNowBarMetrics.identifier)
 	}
 
 	@ViewBuilder
 	private var coverView: some View {
+		if let control = previewControl {
+			previewButton(control)
+		} else {
+			coverImage.accessibilityHidden(true)
+		}
+	}
+
+	/// The cover is the excerpt's play/pause button: the glyph is laid over it, so the pill measures the same
+	/// with or without it. `.plain` keeps the image from being tinted.
+	private func previewButton(_ control: PreviewControl) -> some View {
+		let (glyph, state, label) = (control.glyph, control.state, control.label)
+		let outset = (PlayerNowBarMetrics.minimumTouchTarget - PlayerNowBarMetrics.coverSize) / 2
+		let veil = PlayerNowBarMetrics.previewVeilSize
+		return Button(action: activatePreview) {
+			coverImage
+				.overlay {
+					Circle().fill(PlayerNowBarMetrics.previewVeil).frame(width: veil, height: veil)
+						.overlay { Track1Icon(glyph, tone: .primary, size: PlayerNowBarMetrics.previewGlyphSize) }
+				}
+				// The `PlayerOpenButton` recipe: pad out to 44 x 44 for the hit area, then take the room back.
+				.padding(outset)
+				.contentShape(Rectangle())
+				.padding(-outset)
+		}
+		.buttonStyle(.plain)
+		.accessibilityLabel(label)
+		.accessibilityValue(state.rawValue)
+		.accessibilityIdentifier(PlayerNowBarMetrics.previewToggleIdentifier)
+	}
+
+	@ViewBuilder
+	private var coverImage: some View {
 		let side = PlayerNowBarMetrics.coverSize
 		if let cover {
 			cover.resizable().scaledToFill().frame(width: side, height: side).clipped()
-				.accessibilityHidden(true)
 		} else {
 			// `Track1Artwork` has three fixed sizes: the smallest (48) is scaled down to the cover, so the bar
 			// measures the same with or without an image. It keeps its own corner radius, scaled with it.
@@ -118,7 +191,6 @@ struct PlayerNowBar: View {
 			)
 			.scaleEffect(side / Track1Artwork.Size.small.points)
 			.frame(width: side, height: side)
-			.accessibilityHidden(true)
 		}
 	}
 
