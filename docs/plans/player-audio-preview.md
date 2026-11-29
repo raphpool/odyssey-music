@@ -1309,3 +1309,20 @@ tier/1 — tests et fixtures seulement.
 - `ios-check` ne tourne que sur une PR « ready » (`.github/workflows/ios-ci.yml:55`) ; pas de simulateur en
   local (`docs/track1-builds.md:127-134`).
 ```
+
+## Amendements du 2026-11-29
+
+- **Mode silencieux (remplace Q5 / D4).** Raphael : l'extrait joue même avec l'interrupteur silencieux. La session
+  audio passe de `.ambient` à `.playback` avec `.mixWithOthers` : audible en silencieux, mélangé à un autre son
+  au lieu de l'interrompre. Inchangé : pas de démarrage automatique si une autre app joue, pas d'arrière-plan.
+- **Repli pour un album (Q2b).** Confirmé : piste 1 du disque 1 quand aucune piste notable ne convient.
+- **Interruption pendant le chargement.** Elle annule la lecture automatique (l'extrait reste prêt, en pause).
+- **Liste des pistes d'un album.** L'API iTunes ne rend que 50 lignes par défaut : la requête porte `limit=200`.
+- **Appariement des titres.** L'égalité canonique ne reconnaît pas un titre iTunes suffixé (« (Remastered 2019) »,
+  « (feat. X) ») ni les titres qu'iTunes écrit autrement : ces albums tombent sur le repli. À mesurer sur le vrai
+  cache avant d'assouplir.
+- **Découpage.** TRA-846 livré en TRA-856 et TRA-857 ; TRA-849 livré en une PR (TRA-858, 859, 860 regroupés).
+  TRA-849 dépend de TRA-848, contrairement à ce que disait le découpage initial.
+- **Règle de taille.** Le plafond de 400 lignes par PR ne compte plus que le code de production.
+- **Précondition Q11 toujours ouverte.** Les conditions Apple non vérifiées (Performance Partners, Identity
+  Guidelines) ne sont pas encore lues par Raphael : TRA-854 peut être implémenté, pas mergé.
