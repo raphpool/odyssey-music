@@ -38,8 +38,13 @@
  *
  * A preview miss is not a links miss: `isStaleMiss` only looks at `spotify`/`apple`, and a miss of either
  * kind is retried after MISS_TTL_MS. Sidecars written before previews existed have no `preview` key and are
- * completed on the next read, resolving the preview only. `previews: false` is the kill switch: the key is
- * neither resolved, nor written, nor modified.
+ * completed on the next read, resolving the preview only.
+ *
+ * Previews are opt-in (`previews: true`, default false), so the module can ship before the endpoint that serves
+ * them (TRA-852): without the flag nothing preview-related is fetched, the key in the sidecar is neither written
+ * nor modified, and it is stripped from the returned value, so a caller that spreads the result (the web route)
+ * cannot leak it. The sidecar is shared between callers: a preview stored by an opted-in caller stays on disk
+ * for the next one.
  */
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -131,7 +136,7 @@ export interface StreamingLinks {
 	/** Which resolver produced each link — useful when auditing a bad match. */
 	sources: { spotify?: string; apple?: string };
 	resolvedAt: string;
-	/** Absent: never attempted (sidecar written before previews existed, or `previews: false`). */
+	/** Absent: never attempted (sidecar written before previews existed), or the caller did not pass `previews: true`. */
 	preview?: PreviewLink | PreviewMiss;
 }
 
@@ -201,7 +206,12 @@ export interface ResolveLinksInput {
 	force?: boolean;
 	/** Projects only: `notableTrackTitles(project, artist)` from album-preview.ts, computed by the caller (TRA-852). */
 	notableTrackTitles?: string[];
-	/** false: resolve the links only and never touch `preview` (kill switch, TRA-852). Default true. */
+	/**
+	 * Opt-in, default false. Only `true` resolves a preview, writes one to the sidecar and returns it. Otherwise
+	 * no preview-related network call is made, the stored `preview` is neither modified nor returned, and the
+	 * links resolve exactly as before previews existed. TRA-852 passes `true`, under its kill switch, together
+	 * with `notableTrackTitles`.
+	 */
 	previews?: boolean;
 }
 
@@ -241,14 +251,19 @@ export async function resolveStreamingLinks(
 		return { spotify: null, apple: null, sources: {}, resolvedAt: new Date().toISOString() };
 	}
 	const d: StreamingLinksDeps = { ...DEFAULT_DEPS, ...deps };
-	// Read even under `force`: with `previews: false` the preview an existing sidecar holds must survive.
+	// Opt-in: only `previews: true` resolves or returns a preview. Anything else behaves as before previews
+	// existed, so a caller that does not know about them (the web route, the mobile route before TRA-852)
+	// neither pays for the iTunes calls nor receives the key.
+	const previewsOn = input.previews === true;
+	const out = (links: StreamingLinks): StreamingLinks => (previewsOn ? links : withoutPreview(links));
+	// Read even under `force`: without `previews: true` the preview an existing sidecar holds must survive.
 	const existing = await readSidecar(input.cacheDir, input.slug);
 	const linksFresh = !input.force && existing !== null && !isStaleMiss(existing);
 	const mustResolvePreview =
-		input.previews !== false &&
+		previewsOn &&
 		PREVIEWABLE_TYPES.has(input.type) &&
 		(input.force === true || existing === null || needsPreviewResolution(existing));
-	if (existing && linksFresh && !mustResolvePreview) return existing;
+	if (existing && linksFresh && !mustResolvePreview) return out(existing);
 
 	let links: StreamingLinks;
 	let appleCandidate: AppleCandidate | null = null;
@@ -276,14 +291,20 @@ export async function resolveStreamingLinks(
 		const stored = existing?.preview;
 		links.preview = resolved ?? (stored?.url ? stored : { url: null, resolved_at: new Date().toISOString() });
 	} else if (existing?.preview) {
-		// Kill switch, or a hit that does not expire: the links were re-resolved, the preview stays.
+		// Previews off, or a hit that does not expire: the links were re-resolved, the stored preview stays on disk.
 		links.preview = existing.preview;
 	}
 
 	await writeSidecar(input.cacheDir, input.slug, links).catch((e: unknown) => {
 		log.warn("sidecar write failed", { slug: input.slug, error: e instanceof Error ? e.message : String(e) });
 	});
-	return links;
+	return out(links);
+}
+
+/** The same links without `preview`: what a caller that did not opt in gets, whatever the sidecar holds. */
+function withoutPreview(links: StreamingLinks): StreamingLinks {
+	const { preview: _preview, ...rest } = links;
+	return rest;
 }
 
 function appleEntityFor(type: NodeType): AppleEntity {

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AppleAlbumSong, type AppleCandidate, type AppleEntity, cleanAppleUrl } from "../src/itunes.js";
 import {
 	appleSearchUrl,
@@ -277,6 +277,7 @@ const trackInput = (cacheDir: string, over: Partial<ResolveLinksInput> = {}): Re
 	name: "Windowlicker",
 	artistName: "Aphex Twin",
 	cacheDir,
+	previews: true,
 	...over,
 });
 
@@ -286,6 +287,7 @@ const projectInput = (cacheDir: string, over: Partial<ResolveLinksInput> = {}): 
 	name: "Drukqs",
 	artistName: "Aphex Twin",
 	cacheDir,
+	previews: true,
 	...over,
 });
 
@@ -294,8 +296,24 @@ const artistInput = (cacheDir: string, over: Partial<ResolveLinksInput> = {}): R
 	type: "artist",
 	name: "Aphex Twin",
 	cacheDir,
+	previews: true,
 	...over,
 });
+
+/**
+ * How a caller that did not opt in looks: `previews: false`, or no `previews` key at all (every caller
+ * written before TRA-851). The builders above default to `previews: true`, which is the opt-in.
+ */
+const NOT_OPTED_IN: ReadonlyArray<[string, (input: ResolveLinksInput) => ResolveLinksInput]> = [
+	["previews: false", (input) => ({ ...input, previews: false })],
+	[
+		"no previews key",
+		(input) => {
+			const { previews: _omitted, ...rest } = input;
+			return rest;
+		},
+	],
+];
 
 const songCandidate: AppleCandidate = {
 	url: APPLE_SONG,
@@ -561,7 +579,10 @@ describe("resolveStreamingLinks: previews", () => {
 		const dir = await freshDir();
 		for (const type of ["genre", "label"] as const) {
 			const { deps, calls } = fakeDeps({ search: () => [songCandidate] });
-			const out = await resolveStreamingLinks({ slug: `${type}:x`, type, name: "X", cacheDir: dir }, deps);
+			const out = await resolveStreamingLinks(
+				{ slug: `${type}:x`, type, name: "X", cacheDir: dir, previews: true },
+				deps,
+			);
 			expect(out).not.toHaveProperty("preview");
 			expect(calls).toEqual({ search: [], lookup: [], mbFind: [], mbFetch: [] });
 			expect(await readSidecar(dir, `${type}:x`)).toBeNull();
@@ -569,14 +590,14 @@ describe("resolveStreamingLinks: previews", () => {
 	});
 });
 
-describe("resolveStreamingLinks: previews false (kill switch)", () => {
+describe.each(NOT_OPTED_IN)("resolveStreamingLinks: previews are opt-in (%s)", (_label, notOptedIn) => {
 	it("resolves the links as before and never touches the preview", async () => {
 		const dir = await freshDir();
 		const { deps, calls } = fakeDeps({
 			search: () => [albumCandidate],
 			songs: () => [albumSong(1, "Intro")],
 		});
-		const out = await resolveStreamingLinks(projectInput(dir, { previews: false }), deps);
+		const out = await resolveStreamingLinks(notOptedIn(projectInput(dir)), deps);
 		expect(out.apple).toBe(APPLE_ALBUM);
 		expect(calls.lookup).toEqual([]);
 		expect(out).not.toHaveProperty("preview");
@@ -586,7 +607,7 @@ describe("resolveStreamingLinks: previews false (kill switch)", () => {
 	it("makes no song search for an artist", async () => {
 		const dir = await freshDir();
 		const { deps, calls } = fakeDeps({});
-		await resolveStreamingLinks(artistInput(dir, { previews: false }), deps);
+		await resolveStreamingLinks(notOptedIn(artistInput(dir)), deps);
 		expect(calls.search.some((c) => c.entity === "song")).toBe(false);
 	});
 
@@ -600,16 +621,36 @@ describe("resolveStreamingLinks: previews false (kill switch)", () => {
 		};
 		const file = await seedSidecar(dir, "track:windowlicker", links);
 		const { deps, calls } = fakeDeps({ search: () => [songCandidate] });
-		const out = await resolveStreamingLinks(trackInput(dir, { previews: false }), deps);
+		const out = await resolveStreamingLinks(notOptedIn(trackInput(dir)), deps);
 		expect(out).not.toHaveProperty("preview");
 		expect(calls.search).toEqual([]);
 		expect(JSON.parse(await readFile(file, "utf8"))).toEqual(links);
 	});
 
-	it("keeps the preview a sidecar already had, even when its links are re-resolved", async () => {
+	it("does not return a stored preview, and leaves it on disk", async () => {
+		const dir = await freshDir();
+		const stored = {
+			spotify: null,
+			apple: APPLE_SONG,
+			sources: { apple: "itunes" },
+			resolvedAt: "2026-11-01T00:00:00.000Z",
+			preview: hit(),
+		};
+		const file = await seedSidecar(dir, "track:windowlicker", stored);
+		const { deps, calls } = fakeDeps({ search: () => [songCandidate] });
+		const out = await resolveStreamingLinks(notOptedIn(trackInput(dir)), deps);
+		// What the web route would spread into its public JSON.
+		expect(out).not.toHaveProperty("preview");
+		expect(JSON.stringify(out)).not.toContain("m4a");
+		expect(out).toMatchObject({ apple: APPLE_SONG, resolvedAt: stored.resolvedAt });
+		expect(calls.search).toEqual([]);
+		expect(JSON.parse(await readFile(file, "utf8"))).toEqual(stored);
+	});
+
+	it("does not return a stored preview when the links are re-resolved or forced, and keeps it on disk", async () => {
 		const dir = await freshDir();
 		const preview = hit();
-		// A links miss older than the TTL: the links get re-resolved, the preview must survive.
+		// A links miss older than the TTL: the links get re-resolved, the stored preview must survive.
 		await seedSidecar(dir, "track:windowlicker", {
 			spotify: null,
 			apple: null,
@@ -618,14 +659,104 @@ describe("resolveStreamingLinks: previews false (kill switch)", () => {
 			preview,
 		});
 		const { deps, calls } = fakeDeps({ search: () => [songCandidate] });
-		const out = await resolveStreamingLinks(trackInput(dir, { previews: false }), deps);
+		const out = await resolveStreamingLinks(notOptedIn(trackInput(dir)), deps);
 		expect(calls.search).toHaveLength(1);
 		expect(out.apple).toBe(APPLE_SONG);
+		expect(out).not.toHaveProperty("preview");
 		expect((await onDisk(dir, "track:windowlicker")).preview).toEqual(preview);
 		// Same with force.
-		const forced = await resolveStreamingLinks(trackInput(dir, { previews: false, force: true }), deps);
-		expect(forced.preview).toEqual(preview);
+		const forced = await resolveStreamingLinks(notOptedIn(trackInput(dir, { force: true })), deps);
+		expect(forced).not.toHaveProperty("preview");
 		expect((await onDisk(dir, "track:windowlicker")).preview).toEqual(preview);
+	});
+});
+
+describe("resolveStreamingLinks: an opted-in caller reads what another one stored", () => {
+	it("returns the preview stored in the shared sidecar without resolving it again", async () => {
+		const dir = await freshDir();
+		const stored = hit();
+		await seedSidecar(dir, "track:windowlicker", {
+			spotify: null,
+			apple: APPLE_SONG,
+			sources: { apple: "itunes" },
+			resolvedAt: "2026-11-01T00:00:00.000Z",
+			preview: stored,
+		});
+		const { deps, calls } = fakeDeps({ search: () => [songCandidate] });
+		const out = await resolveStreamingLinks(trackInput(dir), deps);
+		expect(out.preview).toEqual(stored);
+		expect(calls.search).toEqual([]);
+	});
+});
+
+describe("resolveStreamingLinks: network calls without previews are those of main", () => {
+	// What `main` did for a node with no sidecar, counted at the real boundary: the iTunes requests. The real
+	// searchAppleEntities and lookupAlbumSongs run against a stubbed fetch; only MusicBrainz is faked, since it
+	// is paced at one request per second and is not what changed.
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	async function fetchedUrls(input: ResolveLinksInput): Promise<string[]> {
+		const urls: string[] = [];
+		// An album is found, so an opted-in project would go on to /lookup: that is what these tests must not see.
+		const album = {
+			collectionViewUrl: APPLE_ALBUM,
+			collectionId: 42,
+			collectionName: "Drukqs",
+			artistName: "Aphex Twin",
+		};
+		vi.stubGlobal("fetch", async (url: string) => {
+			urls.push(String(url));
+			const results = url.includes("entity=album") ? [album] : [];
+			return { ok: true, json: async () => ({ results }) };
+		});
+		await resolveStreamingLinks(input, {
+			findArtistMbidByName: async () => null,
+			fetchArtistStreamingLinksMb: async () => ({ spotify: null, apple: null }),
+		});
+		return urls;
+	}
+	const entityOf = (url: string): string | null => new URL(url).searchParams.get("entity");
+
+	it.each(NOT_OPTED_IN)("track: one song search and nothing else (%s)", async (_label, notOptedIn) => {
+		const urls = await fetchedUrls(notOptedIn(trackInput(await freshDir())));
+		expect(urls.map(entityOf)).toEqual(["song"]);
+	});
+
+	it.each(NOT_OPTED_IN)("project: one album search, no lookup (%s)", async (_label, notOptedIn) => {
+		const urls = await fetchedUrls(notOptedIn(projectInput(await freshDir())));
+		expect(urls.map(entityOf)).toEqual(["album"]);
+		expect(urls.some((u) => u.includes("/lookup"))).toBe(false);
+	});
+
+	it.each(NOT_OPTED_IN)("artist: one musicArtist search, no song search (%s)", async (_label, notOptedIn) => {
+		const urls = await fetchedUrls(notOptedIn(artistInput(await freshDir())));
+		expect(urls.map(entityOf)).toEqual(["musicArtist"]);
+	});
+
+	it.each(NOT_OPTED_IN)("a cached sidecar costs no request at all (%s)", async (_label, notOptedIn) => {
+		const dir = await freshDir();
+		await seedSidecar(dir, "track:windowlicker", {
+			spotify: null,
+			apple: APPLE_SONG,
+			sources: { apple: "itunes" },
+			resolvedAt: "2026-11-01T00:00:00.000Z",
+		});
+		expect(await fetchedUrls(notOptedIn(trackInput(dir)))).toEqual([]);
+	});
+
+	it("opted in, a project adds exactly the lookup of its album", async () => {
+		const urls = await fetchedUrls(projectInput(await freshDir()));
+		expect(urls.map(entityOf)).toEqual(["album", "song"]);
+		expect(urls[1]).toContain("/lookup?id=42");
+	});
+
+	it("opted in, a track still costs the one song search, and a stored miss is not retried within the TTL", async () => {
+		const dir = await freshDir();
+		expect((await fetchedUrls(trackInput(dir))).map(entityOf)).toEqual(["song"]);
+		// The first call stored a preview miss: a second opted-in read is free.
+		expect(await fetchedUrls(trackInput(dir))).toEqual([]);
 	});
 });
 
