@@ -27,6 +27,21 @@ public enum URLValidation {
 		return url
 	}
 
+	/// Strict subdomains only, lowercase compare: "audio-ssl.itunes.apple.com" yes, "itunes.apple.com" no.
+	/// Every suffix starts with a dot, so the bare domain and "evilmzstatic.com" never match.
+	public static let previewHostSuffixes = [".itunes.apple.com", ".mzstatic.com"]
+
+	/// `publicHTTPSURL(from:)` whose host ends with one of `previewHostSuffixes` and is longer than it.
+	public static func previewAssetURL(from value: String) -> URL? {
+		guard let url = publicHTTPSURL(from: value), let host = url.host?.lowercased() else { return nil }
+		// `URLComponents.host` is percent-decoded: a suffix match alone would accept "evil%2f.mzstatic.com".
+		guard host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }) else {
+			return nil
+		}
+		let isPreviewHost = previewHostSuffixes.contains { host.hasSuffix($0) && host.count > $0.count }
+		return isPreviewHost ? url : nil
+	}
+
 	private static func isPrivateHost(_ hostname: String) -> Bool {
 		let host = hostname.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
 			.trimmingCharacters(in: CharacterSet(charactersIn: "."))
