@@ -93,6 +93,21 @@ final class PreviewPlaybackTests: XCTestCase {
 		await Self.finish(task)
 	}
 
+	func testInterruptionWhileLoadingCancelsTheAutoplay() async throws {
+		let (model, engine, task) = try await Self.started()
+		engine.emit(.interrupted)
+		XCTAssertEqual(model.state, .loading)
+		// Events are consumed in order: the interruption is handled before `readyToPlay`, which then pauses
+		// instead of playing.
+		engine.emit(.readyToPlay)
+		await Self.waitUntil { model.state == .paused }
+		XCTAssertEqual(engine.commands, ["load \(url)"])
+		model.toggle()
+		XCTAssertEqual(model.state, .playing)
+		XCTAssertEqual(engine.commands, ["load \(url)", "play"])
+		await Self.finish(task)
+	}
+
 	func testInterruptionWhilePausedSendsNoCommand() async throws {
 		let (model, engine, task) = try await Self.paused()
 		engine.emit(.interrupted)

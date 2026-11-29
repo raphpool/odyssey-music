@@ -37,6 +37,10 @@ extension PreviewPlaybackState {
 
 /// Drives one excerpt through a `PreviewEngine`. Pure state machine: every transition is a function of the
 /// current state and one input (engine event or view call), so `swift test` proves it without AVFoundation.
+///
+/// The excerpt never overlaps other sound: it autoplays only if another app is not playing, and the autoplay
+/// is cancelled when the scene leaves `.active` or the engine is interrupted while still loading. The reader
+/// can always start it with a tap.
 @MainActor
 @Observable
 public final class PreviewPlaybackModel {
@@ -139,6 +143,8 @@ public final class PreviewPlaybackModel {
 		case .didPlayToEnd:
 			if state == .playing { state = .ended }
 		case .interrupted:
+			// A call or Siri started while loading: the excerpt must not start over it, a tap still can.
+			if state == .loading { mayAutoplay = false }
 			guard state == .playing else { return }
 			engine.pause()
 			state = .paused
