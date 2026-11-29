@@ -2,7 +2,125 @@ import XCTest
 
 @testable import Track1Core
 
+@MainActor
 final class PreviewPlaybackTests: XCTestCase {
+	private let url = "https://audio-ssl.itunes.apple.com/a/b.m4a"
+
+	// MARK: - Loading and autoplay
+
+	func testStartLoadsFirstAndWaitsInLoading() async throws {
+		let (model, engine, task) = try await Self.started()
+		XCTAssertEqual(engine.commands, ["load \(url)"])
+		XCTAssertEqual(model.state, .loading)
+		await Self.finish(task)
+	}
+
+	func testReadyToPlayAutoplaysWhenNothingElseIsPlaying() async throws {
+		let (model, engine, task) = try await Self.started()
+		engine.emit(.readyToPlay)
+		await Self.waitUntil { model.state == .playing }
+		XCTAssertEqual(engine.commands, ["load \(url)", "play"])
+		await Self.finish(task)
+	}
+
+	func testReadyToPlayStaysPausedWhenAnotherAppIsPlaying() async throws {
+		let engine = FakePreviewEngine()
+		engine.isOtherAudioPlaying = true
+		let (model, task) = try await Self.startedWith(engine)
+		engine.emit(.readyToPlay)
+		await Self.waitUntil { model.state == .paused }
+		XCTAssertEqual(engine.commands, ["load \(url)"])
+		await Self.finish(task)
+	}
+
+	func testReadyToPlayStaysPausedWithoutAutoplay() async throws {
+		let (model, engine, task) = try await Self.started(autoplay: false)
+		engine.emit(.readyToPlay)
+		await Self.waitUntil { model.state == .paused }
+		XCTAssertEqual(engine.commands, ["load \(url)"])
+		await Self.finish(task)
+	}
+
+	// MARK: - End of the excerpt
+
+	func testDidPlayToEndEndsWithoutCommandAndToggleReplays() async throws {
+		let (model, engine, task) = try await Self.playing()
+		engine.emit(.didPlayToEnd)
+		await Self.waitUntil { model.state == .ended }
+		XCTAssertEqual(engine.commands, ["load \(url)", "play"])
+		model.toggle()
+		XCTAssertEqual(model.state, .playing)
+		XCTAssertEqual(engine.commands, ["load \(url)", "play", "play"])
+		await Self.finish(task)
+	}
+
+	// MARK: - toggle
+
+	func testToggleAlternatesBetweenPlayingAndPaused() async throws {
+		let (model, engine, task) = try await Self.playing()
+		model.toggle()
+		XCTAssertEqual(model.state, .paused)
+		XCTAssertEqual(engine.commands.last, "pause")
+		model.toggle()
+		XCTAssertEqual(model.state, .playing)
+		XCTAssertEqual(engine.commands, ["load \(url)", "play", "pause", "play"])
+		await Self.finish(task)
+	}
+
+	func testToggleDoesNothingWhileLoading() async throws {
+		let (model, engine, task) = try await Self.started()
+		model.toggle()
+		XCTAssertEqual(model.state, .loading)
+		XCTAssertEqual(engine.commands, ["load \(url)"])
+		await Self.finish(task)
+	}
+
+	func testToggleDoesNothingBeforeStart() throws {
+		let engine = FakePreviewEngine()
+		let model = PreviewPlaybackModel(link: try Self.link(), engine: engine)
+		model.toggle()
+		XCTAssertEqual(model.state, .idle)
+		XCTAssertEqual(engine.commands, [])
+	}
+
+	// MARK: - Interruption
+
+	func testInterruptionPausesWhilePlaying() async throws {
+		let (model, engine, task) = try await Self.playing()
+		engine.emit(.interrupted)
+		await Self.waitUntil { model.state == .paused }
+		XCTAssertEqual(engine.commands, ["load \(url)", "play", "pause"])
+		await Self.finish(task)
+	}
+
+	func testInterruptionWhilePausedDoesNothing() async throws {
+		let (model, engine, task) = try await Self.started(autoplay: false)
+		// Consumed in order: once `.paused` is seen, the interruption received while loading has been handled.
+		engine.emit(.interrupted)
+		engine.emit(.readyToPlay)
+		await Self.waitUntil { model.state == .paused }
+		engine.emit(.interrupted)
+		await Self.settle()
+		XCTAssertEqual(model.state, .paused)
+		XCTAssertEqual(engine.commands, ["load \(url)"])
+		await Self.finish(task)
+	}
+
+	// MARK: - start and cancellation
+
+	func testStartIsOneShot() async throws {
+		let (model, engine, task) = try await Self.started()
+		await Task { await model.start() }.value
+		XCTAssertEqual(engine.commands, ["load \(url)"])
+		await Self.finish(task)
+	}
+
+	func testCancellingTheStartTaskEndsTheLoop() async throws {
+		let (_, _, task) = try await Self.started()
+		task.cancel()
+		await task.value
+	}
+
 	// MARK: - Labels
 
 	func testControlLabels() {
@@ -21,7 +139,19 @@ final class PreviewPlaybackTests: XCTestCase {
 			"Extrait avec l’aimable autorisation d’iTunes. Écouter Windowlicker sur Apple Music")
 	}
 
+	func testModelControlLabelFollowsTheState() {
+		let states: [PreviewPlaybackState] = [.idle, .loading, .playing, .paused, .ended, .failed]
+		for state in states {
+			XCTAssertEqual(PreviewPlaybackModel.controlLabel(for: state), state.controlLabel)
+		}
+		XCTAssertEqual(PreviewPlaybackModel.controlLabel(for: .playing), "Mettre l’extrait en pause")
+	}
+
 	// MARK: - Helpers
+
+	private typealias Model = PreviewPlaybackModel
+	private typealias StartTask = Task<Void, Never>
+	private typealias Started = (Model, FakePreviewEngine, StartTask)
 
 	/// `PreviewLink` has no memberwise initializer: decode it, as the app does.
 	private static func link() throws -> PreviewLink {
@@ -31,4 +161,74 @@ final class PreviewPlaybackTests: XCTestCase {
 			"""
 		return try JSONDecoder().decode(PreviewLink.self, from: Data(json.utf8))
 	}
+
+	private static func startedWith(_ engine: FakePreviewEngine) async throws -> (Model, StartTask) {
+		let model = PreviewPlaybackModel(link: try link(), engine: engine)
+		return (model, await run(model))
+	}
+
+	private static func started(autoplay: Bool = true) async throws -> Started {
+		let engine = FakePreviewEngine()
+		let model = PreviewPlaybackModel(link: try link(), engine: engine, autoplay: autoplay)
+		return (model, engine, await run(model))
+	}
+
+	private static func run(_ model: PreviewPlaybackModel) async -> StartTask {
+		let task = Task { await model.start() }
+		await waitUntil { model.state == .loading }
+		return task
+	}
+
+	private static func playing() async throws -> Started {
+		let fixture = try await Self.started()
+		fixture.1.emit(.readyToPlay)
+		await waitUntil { fixture.0.state == .playing }
+		return fixture
+	}
+
+	/// Ends the task that runs `start()` by cancelling it.
+	private static func finish(_ task: StartTask) async {
+		task.cancel()
+		await task.value
+	}
+
+	/// Cedes the main actor a bounded number of times so the loop consumes what the engine already emitted.
+	/// Only for negative assertions, where no later state change can serve as a witness.
+	private static func settle() async {
+		for _ in 0..<20 { await Task.yield() }
+	}
+
+	private static func waitUntil(
+		_ condition: () async -> Bool, file: StaticString = #filePath, line: UInt = #line
+	) async {
+		for _ in 0..<400 {
+			if await condition() { return }
+			try? await Task.sleep(nanoseconds: 5_000_000)
+		}
+		XCTFail("The awaited condition never became true.", file: file, line: line)
+	}
+}
+
+/// Records every command and emits engine events on demand. It never finishes its stream by itself.
+@MainActor
+private final class FakePreviewEngine: PreviewEngine {
+	var isOtherAudioPlaying = false
+	private(set) var commands = [String]()
+	let events: AsyncStream<PreviewEngineEvent>
+	private let continuation: AsyncStream<PreviewEngineEvent>.Continuation
+
+	init() {
+		let pair = AsyncStream.makeStream(of: PreviewEngineEvent.self)
+		events = pair.stream
+		continuation = pair.continuation
+	}
+
+	func emit(_ event: PreviewEngineEvent) {
+		continuation.yield(event)
+	}
+
+	func load(_ url: URL) { commands.append("load \(url.absoluteString)") }
+	func play() { commands.append("play") }
+	func pause() { commands.append("pause") }
+	func stop() { commands.append("stop") }
 }
