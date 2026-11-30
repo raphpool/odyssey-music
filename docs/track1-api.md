@@ -436,8 +436,12 @@ adresses IPv4/IPv6 littérales sont toujours refusées), toute identité non-gen
 correspond pas exactement à `/version`. Cette règle évite de prétendre maintenir localement une
 classification exhaustive et instable des plages d’adresses IANA.
 
+`<ODYSSEY_PUBLIC_ORIGIN>` est l’origine publique HTTPS de la production (de la forme `https://<hôte>`) :
+c’est la valeur de `ODYSSEY_PUBLIC_ORIGIN` dans `deploy/target.env`, seule source de l’adresse de la
+prod. Remplacer ce marqueur par sa valeur avant de lancer les commandes ci-dessous.
+
 ```bash
-MOBILE_API_URL=https://dropcliffs.com/api/odyssey/mobile/v1 \
+MOBILE_API_URL=<ODYSSEY_PUBLIC_ORIGIN>/api/odyssey/mobile/v1 \
 MOBILE_SMOKE_IDENTITY=genre:ambient \
 MOBILE_EXPECTED_SHA=<sha-main-deploye-sur-40-caracteres> \
 bash scripts/verify-e2e.sh --mobile-smoke
@@ -462,14 +466,14 @@ attestation avant exécution.
 | --- | --- | --- | --- | --- | --- | --- |
 | Non exécuté dans TRA-297 | — | — | — | — | — | Préparation locale uniquement |
 
-Le SHA retourné par `https://dropcliffs.com/api/odyssey/version` doit être exactement
+Le SHA retourné par `<ODYSSEY_PUBLIC_ORIGIN>/api/odyssey/version` doit être exactement
 `MOBILE_EXPECTED_SHA`. Pour attester un redémarrage, créer auparavant une demande explicitement
 budgétée, relever son UUID pendant qu'elle est `pending` ou `running`, puis redémarrer. Rejouer le
 smoke avec l'UUID observé :
 
 ```bash
 MOBILE_SMOKE_INTERRUPTED_GENERATION_ID=<uuid-observe-avant-redemarrage> \
-MOBILE_API_URL=https://dropcliffs.com/api/odyssey/mobile/v1 \
+MOBILE_API_URL=<ODYSSEY_PUBLIC_ORIGIN>/api/odyssey/mobile/v1 \
 MOBILE_SMOKE_IDENTITY=genre:ambient \
 MOBILE_EXPECTED_SHA=<sha-main-deploye-sur-40-caracteres> \
 bash scripts/verify-e2e.sh --mobile-smoke

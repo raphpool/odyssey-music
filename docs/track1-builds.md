@@ -238,6 +238,10 @@ abonnements, retirer `MOBILE_PUSH_ENABLED=true` (ou mettre `false`) dans
 `MOBILE_STATE_DIR` : le supprimer est une perte de l'historique de déduplication et exige une
 décision opérationnelle explicite.
 
+L’hôte SSH que les scripts de `deploy/` et `scripts/` utilisent pour joindre le serveur vient de
+`deploy/target.env`, qui porte l’adresse de la prod. Il se surcharge avec la variable d’environnement
+`SERVER` (hôte SSH), ou en pointant vers un autre fichier target avec `ODYSSEY_TARGET_FILE`.
+
 ## Transport APNs natif (TRA-345)
 
 Le rappel du client iOS officiel utilise APNs directement, sans reçu Expo simulé. Il reste
