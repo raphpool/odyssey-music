@@ -136,6 +136,55 @@ final class TodayFlowTests: XCTestCase {
 			"the source line is not a paragraph")
 	}
 
+	/// TRA-855 (plan player-audio-preview, 3.3): the fixture carries an excerpt, so the reader announces it
+	/// above the Now bar, and the cover's control plays and pauses it. The UI tests run with the fake engine
+	/// (`UITestPreviewEngine`): it is ready at once and makes no sound, so only the states are read.
+	/// The attribution is not tapped: the link would leave the app for Safari.
+	@MainActor
+	func testTheReaderPlaysThePreviewAndTheCoverPausesAndResumesIt() {
+		let app = openPlayer()
+		// A button that carries the link trait may be reported as a link: either way, it is the one element.
+		let attribution = element(app, "player-preview-attribution")
+		XCTAssertTrue(attribution.waitForExistence(timeout: 10), "player-preview-attribution")
+		let linkTypes: [XCUIElement.ElementType] = [.button, .link]
+		XCTAssertTrue(linkTypes.contains(attribution.elementType), "\(attribution.elementType)")
+		let credit = "Extrait avec l’aimable autorisation d’iTunes"
+		XCTAssertEqual(attribution.label, "\(credit). Écouter \(UITestFlows.previewTrackName) sur Apple Music")
+
+		let nowBar = element(app, "player-now-bar")
+		XCTAssertTrue(nowBar.waitForExistence(timeout: 10), "player-now-bar")
+		let attributionFrame = UITestFlows.settledFrame(of: attribution)
+		let nowBarFrame = UITestFlows.settledFrame(of: nowBar)
+		let window = app.windows.firstMatch
+		XCTAssertTrue(window.waitForExistence(timeout: 2))
+		XCTAssertLessThanOrEqual(
+			attributionFrame.maxY, nowBarFrame.minY,
+			"player-preview-attribution \(attributionFrame) is not above player-now-bar \(nowBarFrame)")
+		XCTAssertTrue(
+			window.frame.contains(attributionFrame),
+			"player-preview-attribution \(attributionFrame) is not inside the window \(window.frame)")
+
+		// The engine is ready at once and no other audio plays, so the excerpt starts by itself.
+		let toggle = app.buttons["player-preview-toggle"]
+		XCTAssertTrue(toggle.waitForExistence(timeout: 10), "player-preview-toggle")
+		expectValue("playing", of: toggle, timeout: 10)
+		UITestFlows.tapWhenReady(toggle)
+		expectValue("paused", of: toggle)
+		UITestFlows.tapWhenReady(toggle)
+		expectValue("playing", of: toggle)
+		UITestFlows.screenshot(named: "3.3-preview", in: self)
+	}
+
+	/// Waits for the accessibility value of `element` to become `expected`, without a fixed sleep.
+	@MainActor
+	private func expectValue(_ expected: String, of element: XCUIElement, timeout: TimeInterval = 2) {
+		let matches = NSPredicate(format: "value == %@", expected)
+		let expectation = XCTNSPredicateExpectation(predicate: matches, object: element)
+		let result = XCTWaiter().wait(for: [expectation], timeout: timeout)
+		let actual = (element.value as? String) ?? "nil"
+		XCTAssertEqual(result, .completed, "\(element.identifier) is \(actual), not \(expected)")
+	}
+
 	/// The sentences that expose the "focus" value, and those whose frame holds the reading centre. Read again
 	/// until two reads 0.2 s apart agree on one sentence or `timeout` runs out: the scroll decelerates, then
 	/// snaps, and a read in the middle of it must not be taken for the stop. With `start`, the sentence the

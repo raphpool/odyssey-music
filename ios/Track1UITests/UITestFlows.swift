@@ -308,6 +308,9 @@ enum UITestFlows {
 	/// The host of the citation every fixture node carries, as the reader's source line draws it (without `www.`).
 	static let sourceDomain = "media.example"
 
+	/// The title of the excerpt every fixture node carries, as the reader's attribution line names it (TRA-855).
+	static let previewTrackName = "Fixture Track"
+
 	/// The first sentence names the node: `TodayFlowTests` finds the node of the day in the first paragraph.
 	private static func article(of slug: String) -> String {
 		let title = name(of: slug)
@@ -325,7 +328,17 @@ enum UITestFlows {
 		let kind = type(ofSlug: slug) == "project" ? "album" : type(ofSlug: slug)
 		return [
 			"slug": slug, "spotify": "https://open.spotify.com/\(kind)/fixture", "apple": NSNull(),
-			"sources": [String: Any](), "resolvedAt": "2026-01-01T00:00:00Z",
+			"sources": [String: Any](), "resolvedAt": "2026-01-01T00:00:00Z", "preview": previewBody(slug),
+		]
+	}
+
+	/// TRA-855: the real `LinksResponse` decodes this, and drops an excerpt whose URL is off the iTunes hosts
+	/// without a sound; that is why the audio host is `audio-ssl.itunes.apple.com`, not an example domain.
+	private static func previewBody(_ slug: String) -> [String: Any] {
+		[
+			"url": "https://audio-ssl.itunes.apple.com/fixture/\(slug).m4a",
+			"apple_url": "https://music.apple.com/fr/album/fixture/1?i=2", "track_name": previewTrackName,
+			"source": "itunes",
 		]
 	}
 
