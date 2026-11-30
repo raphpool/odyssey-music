@@ -222,26 +222,26 @@ tournent sur des runners hébergés, le code serveur ne connaît plus les identi
 Sessions parallèles : **1.1, 1.3, 1.4, 1.5, 1.6, 1.7 n'ont aucun fichier en commun** et partent ensemble.
 1.2 attend 1.1 et 1.3 (mêmes workflows et mêmes tests) ; 1.8 attend 1.1 (mêmes scripts `deploy/`).
 
-- [ ] TRA-? 1.1 [P] Déclarer la cible de déploiement dans `deploy/target.env` et la faire lire par les six scripts — tier/3, 3 pts
-- [ ] TRA-? 1.2 Lire `deploy/target.env` dans les trois workflows SSH — tier/3, 2 pts (après 1.1 et 1.3)
-- [ ] TRA-? 1.3 [P] Passer les quatre workflows Node sur `ubuntu-latest` et réactiver `pull-cache`, `sync-genre-cache`, `top-up-genres` — tier/3, 2 pts (débloque TRA-816)
-- [ ] TRA-? 1.4 [P] Retirer les identifiants de bundle en dur de `src/env.ts` — tier/2, 1 pt
-- [ ] TRA-? 1.5 [P] Docs : désigner `deploy/target.env` comme seule adresse de la prod — tier/1, 1 pt
-- [ ] TRA-? 1.6 [P] Retirer le lecteur audio de la page web (`web/index.html`, `web/styles.css`, `web/design.html`) — tier/2, 2 pts
-- [ ] TRA-? 1.7 [P] Retirer `/stream/`, `/resolve/` et le résolveur YouTube du serveur — tier/2, 3 pts
-- [ ] TRA-? 1.8 Retirer yt-dlp, ffmpeg et `stream-cache` des scripts de déploiement, clore l'ADR du pont — tier/3, 1 pt (après 1.1)
+- [ ] TRA-868 1.1 [P] Déclarer la cible de déploiement dans `deploy/target.env` et la faire lire par les six scripts — tier/3, 3 pts
+- [ ] TRA-869 1.2 Lire `deploy/target.env` dans les trois workflows SSH — tier/3, 2 pts (après 1.1 et 1.3)
+- [ ] TRA-870 1.3 [P] Passer les quatre workflows Node sur `ubuntu-latest` et réactiver `pull-cache`, `sync-genre-cache`, `top-up-genres` — tier/3, 2 pts (débloque TRA-816)
+- [ ] TRA-871 1.4 [P] Retirer les identifiants de bundle en dur de `src/env.ts` — tier/2, 1 pt
+- [ ] TRA-872 1.5 [P] Docs : désigner `deploy/target.env` comme seule adresse de la prod — tier/1, 1 pt
+- [ ] TRA-873 1.6 [P] Retirer le lecteur audio de la page web (`web/index.html`, `web/styles.css`, `web/design.html`) — tier/2, 2 pts
+- [ ] TRA-874 1.7 [P] Retirer `/stream/`, `/resolve/` et le résolveur YouTube du serveur — tier/2, 3 pts
+- [ ] TRA-875 1.8 Retirer yt-dlp, ffmpeg et `stream-cache` des scripts de déploiement, clore l'ADR du pont — tier/3, 1 pt (après 1.1)
 
 ### Partie 2 — Un serveur reproductible (code sans effet sur la prod, puis création)
 
 Livrable seul : un serveur vierge devient un serveur Odyssey complet (TLS, nginx, dossiers) avec trois scripts
 du dépôt ; la prod courante n'est pas touchée tant que `deploy/target.env` ne change pas.
 
-- [ ] TRA-? 2.1 [P] Écrire `deploy/server/cloud-init.yaml` — tier/3, 2 pts
-- [ ] TRA-? 2.2 [P] Écrire les templates nginx `deploy/nginx/odyssey-bootstrap.conf.tmpl` et `odyssey.conf.tmpl` — tier/3, 1 pt
-- [ ] TRA-? 2.3 Écrire `deploy/provision-server.sh` et `deploy/server/authorized_keys` — tier/3, 3 pts (après 1.1, 2.2)
-- [ ] TRA-? 2.4 Rendre `deploy/bootstrap-env.sh` non destructif et complet — tier/3, 2 pts (après 1.1, 1.8)
-- [ ] TRA-? 2.5 Écrire le runbook `docs/server.md` — tier/1, 2 pts (après 2.3, 2.4, 3.3)
-- [ ] TRA-? 2.6 Action de Raphael : DNS `track1.ciree.studio` chez GoDaddy, serveur Hetzner, provision — 2 h (après 2.1, 2.3)
+- [ ] TRA-876 2.1 [P] Écrire `deploy/server/cloud-init.yaml` — tier/3, 2 pts
+- [ ] TRA-877 2.2 [P] Écrire les templates nginx `deploy/nginx/odyssey-bootstrap.conf.tmpl` et `odyssey.conf.tmpl` — tier/3, 1 pt
+- [ ] TRA-878 2.3 Écrire `deploy/provision-server.sh` et `deploy/server/authorized_keys` — tier/3, 3 pts (après 1.1, 2.2)
+- [ ] TRA-879 2.4 Rendre `deploy/bootstrap-env.sh` non destructif et complet — tier/3, 2 pts (après 1.1, 1.8)
+- [ ] TRA-880 2.5 Écrire le runbook `docs/server.md` — tier/1, 2 pts (après 2.3, 2.4, 3.3)
+- [ ] TRA-881 2.6 Action de Raphael : DNS `track1.ciree.studio` chez GoDaddy, serveur Hetzner, provision — 2 h (après 2.1, 2.3)
 
 ### Partie 3 — Migration des états (exige l'ancien serveur, par la clé CI)
 
@@ -249,44 +249,44 @@ Livrable seul : le nouveau serveur porte les trois états et sert l'API et la pa
 l'ancien continue de servir les builds existants.
 
 - [ ] TRA-816 3.1 (existant, In Progress) Ramener dans le dépôt les nœuds créés en prod — débloqué par 1.3 ; TRA-817 en dépend et reste hors de ce plan
-- [ ] TRA-? 3.2 Écrire `deploy/migrate-state.sh` : inventaire sans secret — tier/3, 2 pts (après 1.1)
-- [ ] TRA-? 3.3 Ajouter `--apply` à `deploy/migrate-state.sh` : copie des trois états — tier/3, 2 pts (après 3.2)
-- [ ] TRA-? 3.4 Écrire `.github/workflows/migrate-state.yml` — tier/3, 2 pts (après 1.3, 3.3)
-- [ ] TRA-? 3.5 Action de Raphael : autoriser la clé CI sur le nouveau serveur, lire l'inventaire, copier les états — 2 h (après 2.6, 3.4)
-- [ ] TRA-? 3.6 Action de Raphael : premier déploiement sur le nouveau serveur — 2 h (après 3.5, TRA-816, 1.7, 1.8)
+- [ ] TRA-882 3.2 Écrire `deploy/migrate-state.sh` : inventaire sans secret — tier/3, 2 pts (après 1.1)
+- [ ] TRA-883 3.3 Ajouter `--apply` à `deploy/migrate-state.sh` : copie des trois états — tier/3, 2 pts (après 3.2)
+- [ ] TRA-884 3.4 Écrire `.github/workflows/migrate-state.yml` — tier/3, 2 pts (après 1.3, 3.3)
+- [ ] TRA-885 3.5 Action de Raphael : autoriser la clé CI sur le nouveau serveur, lire l'inventaire, copier les états — 2 h (après 2.6, 3.4)
+- [ ] TRA-886 3.6 Action de Raphael : premier déploiement sur le nouveau serveur — 2 h (après 3.5, TRA-816, 1.7, 1.8)
 
 ### Partie 4 — Bascule du dépôt et de l'app
 
 Livrable seul : le dépôt et la build TestFlight courante parlent au nouveau serveur ; l'ancien reste debout
 pour les anciens builds.
 
-- [ ] TRA-? 4.1 Basculer `deploy/target.env` sur le nouveau serveur, garder l'ancien dans `deploy/target.legacy.env` — tier/3, 1 pt (après 3.6)
-- [ ] TRA-? 4.2 [P] Pointer le user-agent MusicBrainz sur `track1.ciree.studio` — tier/2, 1 pt (après 2.6)
-- [ ] TRA-? 4.3 Action de Raphael : `TRACK1_API_BASE_URL` sur le nouveau domaine, build TestFlight, vérification sur iPhone — 1 h (après 4.1)
-- [ ] TRA-? 4.4 Ajouter l'input booléen `legacy` à `pull-cache.yml` — tier/3, 1 pt (après 4.1)
-- [ ] TRA-? 4.5 Réactiver `deploy.yml` — tier/3, 1 pt (après 4.1, un jour où Raphael regarde le run)
+- [ ] TRA-887 4.1 Basculer `deploy/target.env` sur le nouveau serveur, garder l'ancien dans `deploy/target.legacy.env` — tier/3, 1 pt (après 3.6)
+- [ ] TRA-888 4.2 [P] Pointer le user-agent MusicBrainz sur `track1.ciree.studio` — tier/2, 1 pt (après 2.6)
+- [ ] TRA-889 4.3 Action de Raphael : `TRACK1_API_BASE_URL` sur le nouveau domaine, build TestFlight, vérification sur iPhone — 1 h (après 4.1)
+- [ ] TRA-890 4.4 Ajouter l'input booléen `legacy` à `pull-cache.yml` — tier/3, 1 pt (après 4.1)
+- [ ] TRA-891 4.5 Réactiver `deploy.yml` — tier/3, 1 pt (après 4.1, un jour où Raphael regarde le run)
 
 ### Partie 5 — Double run, coupure, retrait des runners
 
 Livrable seul : l'ancien serveur ne sert plus rien à nous, la clé CI partagée est remplacée, le dépôt ne connaît
 plus que le nouveau serveur, plus aucune trace des runners auto-hébergés.
 
-- [ ] TRA-? 5.1 Action de Raphael : prévenir l'ami et lui demander la redirection 308 à la date de coupure — 1 h (dès 4.1)
-- [ ] TRA-? 5.2 Action de Raphael : fenêtre de recouvrement, trois semaines minimum — 1 h/semaine (après 4.3)
-- [ ] TRA-? 5.3 Action de Raphael : dernier rapatriement depuis l'ancien serveur et union vers le nouveau — 2 h (après 5.2, 4.4)
-- [ ] TRA-? 5.4 Action de Raphael : coupure chez l'ami et vérification de la redirection — 1 h (après 5.3)
-- [ ] TRA-? 5.5 Nettoyer le dépôt : `target.legacy.env`, input `legacy`, ADR de sortie — tier/3, 1 pt (après 5.4)
-- [ ] TRA-? 5.6 Action de Raphael : rotation de la clé CI — 1 h (après 5.4)
-- [ ] TRA-? 5.7 [P] Retirer `deploy/ci-runner/` — tier/3, 1 pt (après 1.3 ; indépendant du reste)
-- [ ] TRA-? 5.8 Action de Raphael : supprimer la machine des runners Hetzner et désinscrire les runners dans GitHub — 1 h (après 1.3)
+- [ ] TRA-892 5.1 Action de Raphael : prévenir l'ami et lui demander la redirection 308 à la date de coupure — 1 h (dès 4.1)
+- [ ] TRA-893 5.2 Action de Raphael : fenêtre de recouvrement, trois semaines minimum — 1 h/semaine (après 4.3)
+- [ ] TRA-894 5.3 Action de Raphael : dernier rapatriement depuis l'ancien serveur et union vers le nouveau — 2 h (après 5.2, 4.4)
+- [ ] TRA-895 5.4 Action de Raphael : coupure chez l'ami et vérification de la redirection — 1 h (après 5.3)
+- [ ] TRA-896 5.5 Nettoyer le dépôt : `target.legacy.env`, input `legacy`, ADR de sortie — tier/3, 1 pt (après 5.4)
+- [ ] TRA-897 5.6 Action de Raphael : rotation de la clé CI — 1 h (après 5.4)
+- [ ] TRA-898 5.7 [P] Retirer `deploy/ci-runner/` — tier/3, 1 pt (après 1.3 ; indépendant du reste)
+- [ ] TRA-899 5.8 Action de Raphael : supprimer la machine des runners Hetzner et désinscrire les runners dans GitHub — 1 h (après 1.3)
 
 ### Partie 6 — Identité de l'app
 
 Livrable seul, indépendant du serveur ; à faire avant d'inviter des testeurs externes.
 
-- [ ] TRA-? 6.1 Action de Raphael : App IDs `studio.ciree.track1*`, app App Store Connect, profil et secrets — 2 h
-- [ ] TRA-? 6.2 Renommer les identifiants de bundle dans `ios/`, les scripts, les tests et les docs — tier/2, 2 pts (après 6.1)
-- [ ] TRA-? 6.3 Action de Raphael : topics APNs sur le nouveau serveur, nouvelle build TestFlight, testeurs réinvités — 1 h (après 1.4, 6.2, 4.1)
+- [ ] TRA-900 6.1 Action de Raphael : App IDs `studio.ciree.track1*`, app App Store Connect, profil et secrets — 2 h
+- [ ] TRA-901 6.2 Renommer les identifiants de bundle dans `ios/`, les scripts, les tests et les docs — tier/2, 2 pts (après 6.1)
+- [ ] TRA-902 6.3 Action de Raphael : topics APNs sur le nouveau serveur, nouvelle build TestFlight, testeurs réinvités — 1 h (après 1.4, 6.2, 4.1)
 
 ### Ordre d'attaque
 
@@ -374,7 +374,7 @@ commandes, seulement l'origine de l'hôte et le runner.
 Les tâches « Action de Raphael » suivent le même gabarit, avec un contrat réduit aux commandes à lancer et des
 critères vérifiables par lui ; elles n'ont pas de PR de code, ou une PR de quelques lignes qu'il ouvre lui-même.
 
-### TRA-? (1.1) — Déclarer la cible de déploiement dans `deploy/target.env` et la faire lire par les six scripts
+### TRA-868 (1.1) — Déclarer la cible de déploiement dans `deploy/target.env` et la faire lire par les six scripts
 
 ```markdown
 ## Contexte
@@ -459,7 +459,7 @@ scinder l'assertion d'absence de littéraux dans un second fichier de test, pas 
   (convention de `src/` et de `deploy/`).
 ```
 
-### TRA-? (1.2) — Lire `deploy/target.env` dans les trois workflows SSH
+### TRA-869 (1.2) — Lire `deploy/target.env` dans les trois workflows SSH
 
 ```markdown
 ## Contexte
@@ -516,7 +516,7 @@ tier/3 — `.github/`. Diff ≤ 200 lignes.
   `ssh-keyscan` et aux fumées. Ne pas poser `SERVER` dans l'environnement du job.
 ```
 
-### TRA-? (1.3) — Passer les quatre workflows Node sur `ubuntu-latest` et réactiver `pull-cache`, `sync-genre-cache`, `top-up-genres`
+### TRA-870 (1.3) — Passer les quatre workflows Node sur `ubuntu-latest` et réactiver `pull-cache`, `sync-genre-cache`, `top-up-genres`
 
 ```markdown
 ## Contexte
@@ -578,7 +578,7 @@ tier/3 — `.github/`. Diff écrit ≤ 200 lignes (quatre `runs-on`, commentaire
 - Si `enable-workflows.yml` ne réactive pas un workflow désactivé à la main, Raphael le fait dans l'onglet
   Actions (« Enable workflow ») et le note dans la PR.
 ```
-### TRA-? (1.4) — Retirer les identifiants de bundle en dur de `src/env.ts`
+### TRA-871 (1.4) — Retirer les identifiants de bundle en dur de `src/env.ts`
 
 ```markdown
 ## Contexte
@@ -625,7 +625,7 @@ tier/2 — logique de validation locale, sans effet de bord.
   `test/env.test.ts` la couvre là.
 ```
 
-### TRA-? (1.5) — Docs : désigner `deploy/target.env` comme seule adresse de la prod
+### TRA-872 (1.5) — Docs : désigner `deploy/target.env` comme seule adresse de la prod
 
 ```markdown
 ## Contexte
@@ -667,7 +667,7 @@ tier/1 — documentation.
   citées.
 ```
 
-### TRA-? (1.6) — Retirer le lecteur audio de la page web
+### TRA-873 (1.6) — Retirer le lecteur audio de la page web
 
 ```markdown
 ## Contexte
@@ -716,7 +716,7 @@ tier/2 — composant d'interface sans état serveur ; suppression pure.
 - Ne pas toucher au bloc `reco-cta` ni aux styles partagés ; supprimer, ne pas réécrire.
 ```
 
-### TRA-? (1.7) — Retirer `/stream/`, `/resolve/` et le résolveur YouTube du serveur
+### TRA-874 (1.7) — Retirer `/stream/`, `/resolve/` et le résolveur YouTube du serveur
 
 ```markdown
 ## Contexte
@@ -780,7 +780,7 @@ connaît.
 - Diff écrit < 100 lignes ; les suppressions ne comptent pas.
 ```
 
-### TRA-? (1.8) — Retirer yt-dlp, ffmpeg et `stream-cache` des scripts de déploiement, clore l'ADR du pont
+### TRA-875 (1.8) — Retirer yt-dlp, ffmpeg et `stream-cache` des scripts de déploiement, clore l'ADR du pont
 
 ```markdown
 ## Contexte
@@ -831,7 +831,7 @@ tier/3 — `deploy/`.
 - Si `sync-genre-cache.sh` l.308/311 sont couverts par un test d'empreinte (`genre-cache-sync.test.ts`),
   adapter la fixture, pas le calcul.
 ```
-### TRA-? (2.1) — Écrire `deploy/server/cloud-init.yaml`
+### TRA-876 (2.1) — Écrire `deploy/server/cloud-init.yaml`
 
 ```markdown
 ## Contexte
@@ -884,7 +884,7 @@ tier/3 — `deploy/`.
   `users:`.
 ```
 
-### TRA-? (2.2) — Écrire les templates nginx `deploy/nginx/odyssey-bootstrap.conf.tmpl` et `odyssey.conf.tmpl`
+### TRA-877 (2.2) — Écrire les templates nginx `deploy/nginx/odyssey-bootstrap.conf.tmpl` et `odyssey.conf.tmpl`
 
 ```markdown
 ## Contexte
@@ -939,7 +939,7 @@ tier/3 — `deploy/`.
   `bootstrap-env.sh:47` et `deploy-server.sh:216`.
 ```
 
-### TRA-? (2.3) — Écrire `deploy/provision-server.sh` et `deploy/server/authorized_keys`
+### TRA-878 (2.3) — Écrire `deploy/provision-server.sh` et `deploy/server/authorized_keys`
 
 ```markdown
 ## Contexte
@@ -1008,7 +1008,7 @@ empilées (garde d'abord), chacune avec ses tests.
   nginx tout seul ensuite.
 ```
 
-### TRA-? (2.4) — Rendre `deploy/bootstrap-env.sh` non destructif et complet
+### TRA-879 (2.4) — Rendre `deploy/bootstrap-env.sh` non destructif et complet
 
 ```markdown
 ## Contexte
@@ -1070,7 +1070,7 @@ tier/3 — `deploy/`, secrets.
 - La vérification de cohérence APNs reste dans `deploy-server.sh` : ne pas la dupliquer ici.
 ```
 
-### TRA-? (2.5) — Écrire le runbook `docs/server.md`
+### TRA-880 (2.5) — Écrire le runbook `docs/server.md`
 
 ```markdown
 ## Contexte
@@ -1122,7 +1122,7 @@ tier/1 — documentation (le test est un ajout de test).
 - Écrire après 2.3, 2.4 et 3.3 pour citer les vraies options. Français ; identifiants en anglais.
 ```
 
-### TRA-? (2.6) — Action de Raphael : acheter le domaine, créer le serveur, poser le DNS, provisionner
+### TRA-881 (2.6) — Action de Raphael : acheter le domaine, créer le serveur, poser le DNS, provisionner
 
 ```markdown
 ## Contexte
@@ -1172,7 +1172,7 @@ tier/3 — action sur une infrastructure de prod ; la PR touche `deploy/`.
 - Si la console Hetzner ne propose pas Ubuntu 24.04, prendre la LTS la plus proche et le noter dans le ticket.
 ```
 
-### TRA-? (3.2) — Écrire `deploy/migrate-state.sh` : inventaire sans secret
+### TRA-882 (3.2) — Écrire `deploy/migrate-state.sh` : inventaire sans secret
 
 ```markdown
 ## Contexte
@@ -1229,7 +1229,7 @@ tier/3 — `deploy/`, lit un fichier de secrets.
   préfixe à ses chemins, comme en 2.3.
 ```
 
-### TRA-? (3.3) — Ajouter `--apply` à `deploy/migrate-state.sh` : copie des trois états
+### TRA-883 (3.3) — Ajouter `--apply` à `deploy/migrate-state.sh` : copie des trois états
 
 ```markdown
 ## Contexte
@@ -1289,7 +1289,7 @@ tier/3 — `deploy/`, copie de secrets. Diff ≤ 200 lignes.
 - Si `APNS_PRIVATE_KEY_PATH` est vide, le dire dans la sortie et continuer.
 ```
 
-### TRA-? (3.4) — Écrire `.github/workflows/migrate-state.yml`
+### TRA-884 (3.4) — Écrire `.github/workflows/migrate-state.yml`
 
 ```markdown
 ## Contexte
@@ -1341,7 +1341,7 @@ tier/3 — `.github/`, secrets.
   nouveau fichier (déclencheur manuel seulement).
 ```
 
-### TRA-? (3.5) — Action de Raphael : autoriser la clé CI sur le nouveau serveur, lire l'inventaire, copier les états
+### TRA-885 (3.5) — Action de Raphael : autoriser la clé CI sur le nouveau serveur, lire l'inventaire, copier les états
 
 ```markdown
 ## Contexte
@@ -1386,7 +1386,7 @@ tier/3 — action sur la prod, secrets.
   port 22 aux IP GitHub ou d'ajouter la clé publique de Raphael à `root`.
 ```
 
-### TRA-? (3.6) — Action de Raphael : premier déploiement sur le nouveau serveur
+### TRA-886 (3.6) — Action de Raphael : premier déploiement sur le nouveau serveur
 
 ```markdown
 ## Contexte
@@ -1429,7 +1429,7 @@ tier/3 — mise en service d'une prod.
   chercher dans les fumées.
 ```
 
-### TRA-? (4.1) — Basculer `deploy/target.env` sur le nouveau serveur, garder l'ancien dans `deploy/target.legacy.env`
+### TRA-887 (4.1) — Basculer `deploy/target.env` sur le nouveau serveur, garder l'ancien dans `deploy/target.legacy.env`
 
 ```markdown
 ## Contexte
@@ -1476,7 +1476,7 @@ tier/3 — `deploy/` ; c'est la bascule de prod du dépôt. Relecture humaine du
 - Ne pas merger avant que 3.6 ait prouvé le nouveau serveur ; ne pas merger en même temps que 4.5 (R10).
 ```
 
-### TRA-? (4.2) — Pointer le user-agent MusicBrainz sur le nouveau domaine
+### TRA-888 (4.2) — Pointer le user-agent MusicBrainz sur le nouveau domaine
 
 ```markdown
 ## Contexte
@@ -1512,7 +1512,7 @@ tier/2 — constante applicative.
   déploiement. Ne pas lire `deploy/` depuis `src/`.
 ```
 
-### TRA-? (4.3) — Action de Raphael : `TRACK1_API_BASE_URL` sur le nouveau domaine, build TestFlight, vérification sur iPhone
+### TRA-889 (4.3) — Action de Raphael : `TRACK1_API_BASE_URL` sur le nouveau domaine, build TestFlight, vérification sur iPhone
 
 ```markdown
 ## Contexte
@@ -1550,7 +1550,7 @@ tier/3 — réglage de prod de l'app distribuée.
   serveur.
 ```
 
-### TRA-? (4.4) — Ajouter l'input booléen `legacy` à `pull-cache.yml`
+### TRA-890 (4.4) — Ajouter l'input booléen `legacy` à `pull-cache.yml`
 
 ```markdown
 ## Contexte
@@ -1591,7 +1591,7 @@ tier/3 — `.github/`.
 - Supprimé en 5.5 avec `deploy/target.legacy.env`.
 ```
 
-### TRA-? (4.5) — Réactiver `deploy.yml`
+### TRA-891 (4.5) — Réactiver `deploy.yml`
 
 ```markdown
 ## Contexte
@@ -1629,7 +1629,7 @@ tier/3 — `.github/`, déploiement de prod.
 - Si `enable-workflows` ne suffit pas, Raphael clique « Enable workflow » dans l'onglet Actions.
 ```
 
-### TRA-? (5.1) — Action de Raphael : prévenir l'ami et lui demander la redirection 308 à la date de coupure
+### TRA-892 (5.1) — Action de Raphael : prévenir l'ami et lui demander la redirection 308 à la date de coupure
 
 ```markdown
 ## Contexte
@@ -1667,7 +1667,7 @@ tier/3 — coordination sur la prod.
 - 308 plutôt que 301 : les anciens builds font des `POST` sur `/mobile/v1` ; 308 conserve la méthode.
 ```
 
-### TRA-? (5.2) — Action de Raphael : fenêtre de recouvrement, trois semaines minimum
+### TRA-893 (5.2) — Action de Raphael : fenêtre de recouvrement, trois semaines minimum
 
 ```markdown
 ## Contexte
@@ -1699,7 +1699,7 @@ tier/2 — observation.
 - Les JIT créés par les anciens builds vont sur l'ancien serveur : c'est pour cela que 5.3 existe (R6).
 ```
 
-### TRA-? (5.3) — Action de Raphael : dernier rapatriement depuis l'ancien serveur et union vers le nouveau
+### TRA-894 (5.3) — Action de Raphael : dernier rapatriement depuis l'ancien serveur et union vers le nouveau
 
 ```markdown
 ## Contexte
@@ -1737,7 +1737,7 @@ tier/3 — écriture sur la prod.
   `/opt/odyssey-music-backups` : c'est le canal attendu, pas un `rsync` direct.
 ```
 
-### TRA-? (5.4) — Action de Raphael : coupure chez l'ami et vérification de la redirection
+### TRA-895 (5.4) — Action de Raphael : coupure chez l'ami et vérification de la redirection
 
 ```markdown
 ## Contexte
@@ -1772,7 +1772,7 @@ tier/3 — coupure de prod.
 - Ne rien supprimer côté dépôt avant 5.5 : `deploy/target.legacy.env` sert encore à relire ce qui a été coupé.
 ```
 
-### TRA-? (5.5) — Nettoyer le dépôt : `target.legacy.env`, input `legacy`, ADR de sortie
+### TRA-896 (5.5) — Nettoyer le dépôt : `target.legacy.env`, input `legacy`, ADR de sortie
 
 ```markdown
 ## Contexte
@@ -1816,7 +1816,7 @@ tier/3 — `deploy/`, `.github/`.
   `grep` et le dire dans l'ADR.
 ```
 
-### TRA-? (5.6) — Action de Raphael : rotation de la clé CI
+### TRA-897 (5.6) — Action de Raphael : rotation de la clé CI
 
 ```markdown
 ## Contexte
@@ -1854,7 +1854,7 @@ tier/3 — secrets de prod.
   entre les deux.
 ```
 
-### TRA-? (5.7) — Retirer `deploy/ci-runner/`
+### TRA-898 (5.7) — Retirer `deploy/ci-runner/`
 
 ```markdown
 ## Contexte
@@ -1891,7 +1891,7 @@ tier/3 — `deploy/`.
 - Attendre que 2.1 soit mergé : son auteur s'inspire du fichier supprimé ici.
 ```
 
-### TRA-? (5.8) — Action de Raphael : supprimer la machine des runners Hetzner et désinscrire les runners dans GitHub
+### TRA-899 (5.8) — Action de Raphael : supprimer la machine des runners Hetzner et désinscrire les runners dans GitHub
 
 ```markdown
 ## Contexte
@@ -1922,7 +1922,7 @@ tier/3 — suppression d'infrastructure.
 ## Notes d'implémentation
 - Faire après 1.3 (plus aucun workflow ne cite `self-hosted`) ; indépendant de tout le reste du plan.
 ```
-### TRA-? (6.1) — Action de Raphael : App IDs, app App Store Connect, profil et secrets pour les nouveaux identifiants
+### TRA-900 (6.1) — Action de Raphael : App IDs, app App Store Connect, profil et secrets pour les nouveaux identifiants
 
 ```markdown
 ## Contexte
@@ -1957,7 +1957,7 @@ tier/3 — identité de l'app, secrets.
 - Les cibles de test (`.tests`, `.uitests`) n'ont pas besoin d'App ID : elles tournent sur simulateur.
 ```
 
-### TRA-? (6.2) — Renommer les identifiants de bundle dans `ios/`, les scripts, les tests et les docs
+### TRA-901 (6.2) — Renommer les identifiants de bundle dans `ios/`, les scripts, les tests et les docs
 
 ```markdown
 ## Contexte
@@ -2003,7 +2003,7 @@ tier/2 — identité de l'app ; Raphael relit le diff (une dizaine de lignes).
 - Ne pas toucher à `TRACK1_API_BASE_URL` ni aux domaines `track1.example` des xcconfig.
 ```
 
-### TRA-? (6.3) — Action de Raphael : topics APNs sur le nouveau serveur, nouvelle build TestFlight, testeurs réinvités
+### TRA-902 (6.3) — Action de Raphael : topics APNs sur le nouveau serveur, nouvelle build TestFlight, testeurs réinvités
 
 ```markdown
 ## Contexte
