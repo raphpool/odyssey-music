@@ -5,7 +5,7 @@
  * visitor browses must survive a server restart, but writing it into `image_url` would turn a
  * request-time lookup into a knowledge-base edit. `cache/` is committed and gated by the node
  * schema; a derived, re-resolvable lookup does not belong there. So this module never touches a
- * node, and `cache/images/` is git-ignored like `cache/youtube/` and `cache/links/`. TRA-489 stays
+ * node, and `cache/images/` is git-ignored like `cache/links/`. TRA-489 stays
  * the one path that sets `image_url` on existing nodes.
  *
  * Shape follows `streaming-links.ts`: one JSON file per work, `<type>-<body>.json` in a single

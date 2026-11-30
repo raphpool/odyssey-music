@@ -4,8 +4,8 @@
  * There is no external identifier anywhere in the graph — no MBID, no ISRC, no
  * stored service id on any of the ~1400 cached nodes — so every link is resolved
  * by text search against the node's name plus its first credited artist, and the
- * result is cached in a sidecar (same approach as the YouTube resolver: keeps the
- * NodePayload schema and its Zod gate untouched).
+ * result is cached in a sidecar (keeps the NodePayload schema and its Zod gate
+ * untouched).
  *
  * Where each link comes from, and why:
  *
