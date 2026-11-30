@@ -204,8 +204,9 @@ fi
 # Nginx routing for /api/odyssey/ is owned by the dropcliffs deploy template
 # (projects/dropcliffs/deploy/nginx.conf). Do NOT patch nginx in place here —
 # dropcliffs deploys overwrite the file and silently wiped this route on
-# 2026-05-14. Verify route is live; fail loud if it isn't.
-if ! grep -Rq "location /api/odyssey" /etc/nginx/sites-enabled/; then
+# 2026-05-14. Verify route is live; fail loud if it isn't. 2026-11-30 (TRA-868): recursive over sites-enabled/
+# (vhost `dropcliffs` on the old server, `odyssey` on the new one), anchored so a commented-out route cannot pass.
+if ! grep -RqE '^[[:space:]]*location /api/odyssey' /etc/nginx/sites-enabled/; then
   echo "ERROR: /api/odyssey route missing from live nginx config." >&2
   echo "Add it to projects/dropcliffs/deploy/nginx.conf and deploy dropcliffs." >&2
   exit 1

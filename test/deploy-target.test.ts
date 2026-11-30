@@ -14,13 +14,12 @@ const SCRIPTS = [
 	...["deploy-server", "bootstrap-env", "pull-cache", "sync-genre-cache"].map((n) => `deploy/${n}.sh`),
 	...["deploy-web", "verify-e2e"].map((n) => `scripts/${n}.sh`),
 ];
-const VALID = [
-	"# comment",
-	"",
-	"ODYSSEY_SSH_TARGET=deploy@203.0.113.7",
-	"ODYSSEY_PUBLIC_ORIGIN=https://odyssey.example.org",
-	"ODYSSEY_WEB_ROOT=/srv/odyssey/web",
-].join("\n");
+const VALID = `# comment
+	# indented comment
+
+ODYSSEY_SSH_TARGET=deploy@203.0.113.7
+ODYSSEY_PUBLIC_ORIGIN=https://odyssey.example.org
+ODYSSEY_WEB_ROOT=/srv/odyssey/web`;
 
 function targetFile(content: string): string {
 	const path = join(tmp("deploy-target-"), "target.env");
@@ -48,9 +47,6 @@ describe("deploy/target.env", () => {
 			"ODYSSEY_PUBLIC_ORIGIN=https://dropcliffs.com",
 			"ODYSSEY_WEB_ROOT=/opt/dropcliffs/labs/odyssey",
 		]);
-	});
-
-	it("loads cleanly and derives SERVER, PUBLIC_ORIGIN and WEB_ROOT", () => {
 		const r = sh(LOAD);
 		expect(r.status, r.stderr).toBe(0);
 		expect(r.stdout.trim()).toBe("root@46.101.167.241|https://dropcliffs.com|/opt/dropcliffs/labs/odyssey");
@@ -58,8 +54,8 @@ describe("deploy/target.env", () => {
 });
 
 describe("load_deploy_target", () => {
-	it("reads ODYSSEY_TARGET_FILE instead of the committed file", () => {
-		const r = sh(LOAD, { ODYSSEY_TARGET_FILE: targetFile(VALID) });
+	it("reads ODYSSEY_TARGET_FILE instead of the committed file, CRLF included", () => {
+		const r = sh(LOAD, { ODYSSEY_TARGET_FILE: targetFile(VALID.replace(/\n/g, "\r\n")) });
 		expect(r.status, r.stderr).toBe(0);
 		expect(r.stdout.trim()).toBe("deploy@203.0.113.7|https://odyssey.example.org|/srv/odyssey/web");
 	});
@@ -116,15 +112,15 @@ describe("load_deploy_target", () => {
 		expect(r.stdout).not.toContain("unreachable");
 	});
 
-	it("exits 2 when the file does not exist", () => {
-		const r = sh(LOAD, { ODYSSEY_TARGET_FILE: "/nonexistent/target.env" });
-		expect(r.status).toBe(2);
-		expect(r.stderr).toContain("/nonexistent/target.env");
+	it("exits 2 naming the file when it is missing or a directory", () => {
+		for (const file of ["/nonexistent/target.env", tmp("deploy-target-dir-")]) {
+			const r = sh(LOAD, { ODYSSEY_TARGET_FILE: file });
+			expect(r.status).toBe(2);
+			expect(r.stderr).toContain(`'${file}' is not a readable file`);
+		}
 	});
-});
 
-describe("deploy_target_value", () => {
-	it("prints the validated value of a key", () => {
+	it("deploy_target_value prints the validated value of one key", () => {
 		const r = sh(`deploy_target_value '${targetFile(VALID)}' ODYSSEY_WEB_ROOT`);
 		expect(r.status, r.stderr).toBe(0);
 		expect(r.stdout).toBe("/srv/odyssey/web\n");

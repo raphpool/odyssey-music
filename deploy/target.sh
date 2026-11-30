@@ -8,13 +8,14 @@
 # neither blank, a comment nor KEY=value, or if KEY is missing, duplicated or malformed.
 deploy_target_value() {
 	local LC_ALL=C # so [a-z] never matches uppercase under a locale-collating regex
-	local file="${1:-}" want="${2:-}" line k v n=0 value="" pattern=""
-	if [[ ! -r "$file" ]]; then
+	local file="${1:-}" want="${2:-}" line="" k v n=0 value="" pattern=""
+	if [[ ! -f "$file" || ! -r "$file" ]]; then
 		echo "ERROR: deploy target file '$file' is not a readable file" >&2
 		return 2
 	fi
 	while IFS= read -r line || [[ -n "$line" ]]; do
-		if [[ "$line" =~ ^[[:space:]]*$ || "$line" == "#"* ]]; then
+		line="${line%$'\r'}" # a CRLF file would otherwise fail the regex on a line that looks valid
+		if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
 			continue
 		fi
 		if [[ ! "$line" =~ ^[A-Z_]+=[^[:space:]]+$ ]]; then
