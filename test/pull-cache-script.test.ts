@@ -21,6 +21,11 @@ removeTmpDirsAfterEach();
 const script = resolve("deploy/pull-cache.sh");
 const realRsync = execFileSync("bash", ["-c", "command -v rsync"], { encoding: "utf8" }).trim();
 
+const committedTarget = resolve("deploy/target.env");
+
+const targetHost = (file: string) =>
+	/^ODYSSEY_SSH_TARGET=(.+)$/m.exec(readFileSync(file, "utf8"))?.[1] as string;
+
 const REPO_NODES = [artist("pull-fixture-repo-one"), artist("pull-fixture-repo-two")];
 const SERVER_ONLY = [artist("pull-fixture-new-one"), artist("pull-fixture-new-two")];
 
@@ -39,6 +44,8 @@ interface Setup {
 	args?: string[];
 	rsyncExit?: number;
 	extraServer?: (serverCache: string) => void;
+	/** Extra environment for the script, e.g. ODYSSEY_TARGET_FILE. */
+	env?: Record<string, string>;
 }
 
 function run(setup: Setup = {}) {
@@ -76,6 +83,7 @@ exec "${realRsync}" "\${args[@]}"`,
 			REPO_CACHE_DIR: repoCache,
 			PULL_OUT_DIR: out,
 			PULL_THRESHOLDS_PATH: thresholds,
+			...setup.env,
 		},
 	});
 	const log = existsSync(calls) ? readFileSync(calls, "utf8") : "";
@@ -156,12 +164,25 @@ describe("deploy/pull-cache.sh: read-only on the server", () => {
 		expect(r.log).not.toMatch(/^ssh /m);
 		const words = (rsyncs[0] as string).split(" ");
 		const [source, dest] = words.slice(-2) as [string, string];
-		expect(source).toBe(`root@46.101.167.241:${r.serverCache}/nodes/`);
+		// TRA-868: the host is declared in deploy/target.env, not in the script.
+		expect(source).toBe(`${targetHost(committedTarget)}:${r.serverCache}/nodes/`);
 		expect(dest).not.toContain(":");
 		expect(dest).not.toContain(r.repoCache);
 		expect(words).not.toContain("--delete");
 		expect(words).toContain("--no-links");
 		expect(words.join(" ")).not.toMatch(/--remove-source-files|--delete/);
+	});
+
+	it("pulls from the host of ODYSSEY_TARGET_FILE when it is set", () => {
+		const alt = join(tmp("pull-cache-target-"), "target.env");
+		writeFileSync(
+			alt,
+			"ODYSSEY_SSH_TARGET=other@203.0.113.9\nODYSSEY_PUBLIC_ORIGIN=https://other.example\nODYSSEY_WEB_ROOT=/srv/other\n",
+		);
+		const r = run({ env: { ODYSSEY_TARGET_FILE: alt } });
+		expect(r.status, r.stderr).toBe(0);
+		const rsyncs = r.log.split("\n").filter((l) => l.startsWith("rsync ") && !l.includes("--server"));
+		expect((rsyncs[0] as string).split(" ").slice(-2)[0]).toBe(`other@203.0.113.9:${r.serverCache}/nodes/`);
 	});
 
 	it("leaves the server tree untouched", () => {

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Deploy the odyssey-music lab UI to dropcliffs.com/labs/odyssey/.
+# Deploy the odyssey-music lab UI to $PUBLIC_ORIGIN/labs/odyssey/ (deploy/target.env).
 #
 # Lives under odyssey-music (this repo) because the lab UI is owned by THIS repo,
 # not dropcliffs. Dropcliffs' main rsyncs are additive (no --delete on labs/) so
 # this artifact survives across dropcliffs redeploys.
 #
-# The --delete inside this script is scoped to /opt/dropcliffs/labs/odyssey/ only,
+# The --delete inside this script is scoped to the lab dir ($WEB_ROOT) only,
 # so it cannot touch foreign labs (voxel, conviction, etc).
 #
 # A .deployed-sha JSON marker is written into the rsynced tree so we can tell at
-# any time what commit is live (curl https://dropcliffs.com/labs/odyssey/.deployed-sha).
+# any time what commit is live (curl $PUBLIC_ORIGIN/labs/odyssey/.deployed-sha).
 #
 # Usage:
 #   bash scripts/deploy-web.sh                   # rebuild data.json + push
@@ -19,8 +19,9 @@ set -euo pipefail
 #   bash scripts/deploy-web.sh --dirty           # deploy with uncommitted changes (NOT recommended)
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SERVER="${SERVER:-root@46.101.167.241}"
-TARGET="${TARGET:-/opt/dropcliffs/labs/odyssey}"
+source "$REPO_ROOT/deploy/target.sh"
+load_deploy_target # TRA-868: SERVER, PUBLIC_ORIGIN and WEB_ROOT come from deploy/target.env
+TARGET="$WEB_ROOT"
 
 BUILD=1
 ALLOW_NON_MAIN=0
@@ -114,5 +115,5 @@ echo "==> Rsyncing $STAGE/ -> $SERVER:$TARGET/  (branch=$BRANCH sha=$SHA_SHORT)"
 rsync -az --delete "$STAGE/" "$SERVER:$TARGET/"
 
 echo "==> Smoke test"
-curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "https://dropcliffs.com/labs/odyssey/"
+curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "$PUBLIC_ORIGIN/labs/odyssey/"
 echo "==> Done. Live SHA: $SHA_SHORT"
