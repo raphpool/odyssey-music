@@ -3,7 +3,7 @@
 Plan de la phase `plan` du process de livraison, écrit le 2026-11-30 sur le brief de Raphael : « posséder toute
 la stack de A à Z (domaine, serveur, routage, secrets, données), sans dépendre du serveur ni du dépôt
 dropcliffs d'un ami ». Les six décisions ont été tranchées par Raphael le 2026-11-30 (section suivante) ; le
-plan est figé, les identifiants `TRA-?` seront remplacés à la création des tickets. TRA-816 et TRA-817 existent
+plan est figé et ses tickets sont créés : projet Linear [P-TRA-19](https://linear.app/workspaceperso/project/sortir-track1-de-linfrastructure-dropcliff-67a1802e1efc), un jalon par partie. TRA-816 et TRA-817 existent
 déjà : ils sont référencés, pas dupliqués.
 
 ## Problème
