@@ -157,8 +157,12 @@ final class TodayFlowTests: XCTestCase {
 		let nowBarFrame = UITestFlows.settledFrame(of: nowBar)
 		let window = app.windows.firstMatch
 		XCTAssertTrue(window.waitForExistence(timeout: 2))
+		// 2026-11-30 (ios-check, TRA-855): the frame read here is the 44 pt touch area, which overhangs the
+		// 18 pt line by 13 pt on each side (`PlayerMetrics.previewAttributionTouchOutset`) and so reached 2 pt
+		// into the Now bar. The line drawn is what has to sit above the bar.
+		let touchOutset: CGFloat = 13
 		XCTAssertLessThanOrEqual(
-			attributionFrame.maxY, nowBarFrame.minY,
+			attributionFrame.maxY - touchOutset, nowBarFrame.minY,
 			"player-preview-attribution \(attributionFrame) is not above player-now-bar \(nowBarFrame)")
 		XCTAssertTrue(
 			window.frame.contains(attributionFrame),
