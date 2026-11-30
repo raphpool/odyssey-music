@@ -159,14 +159,14 @@ describe("runner labels by workflow (TRA-650, TRA-703, TRA-870)", () => {
 	// TRA-870 (2026-11-30): a `self-hosted` label would queue the job forever; the runners are off for good.
 	it("targets a self-hosted runner in no job of any workflow", () => {
 		for (const file of workflowFiles) {
-			for (const line of runsOnLinesOf(file)) expect(`${file}: ${line}`).not.toMatch(/self-hosted/);
+			for (const line of runsOnLinesOf(file)) expect(`${file}: ${line}`).not.toMatch(/self-hosted/i);
 		}
 	});
 
 	// Raw source on purpose, like the ios-ci.yml check above: a comment must not keep describing the old runners.
 	it("mentions self-hosted nowhere, comments included, outside the files still listed as stale", () => {
 		for (const file of workflowFiles.filter((name) => !STALE_SELF_HOSTED_COMMENTS.includes(name))) {
-			expect(`${file}: ${readFileSync(join(".github/workflows", file), "utf8")}`).not.toMatch(/self-hosted/);
+			expect(`${file}: ${readFileSync(join(".github/workflows", file), "utf8")}`).not.toMatch(/self-hosted/i);
 		}
 		for (const file of STALE_SELF_HOSTED_COMMENTS) expect(workflowFiles).toContain(file);
 	});

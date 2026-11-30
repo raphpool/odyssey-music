@@ -201,7 +201,8 @@ jobs:
           echo "data.json OK ($EXPECTED_CHOICES published choices expected, taxonomy present)"
 
       - name: Stop SSH agent
-        # The runner host is persistent: do not leave the job's agent (and the key it holds) behind.
+        # Do not leave the job's agent (and the key it holds) behind: written for the former persistent runners, a
+        # safe default on any runner (TRA-870, 2026-11-30).
         if: always()
         run: |
           if [ -n "${SSH_AGENT_PID:-}" ]; then ssh-agent -k > /dev/null || true; fi
