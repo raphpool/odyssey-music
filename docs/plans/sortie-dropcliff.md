@@ -1,0 +1,1900 @@
+# Sortir Track1 de l'infrastructure Dropcliff
+
+Plan de la phase `plan` du process de livraison, écrit le 2026-11-30 sur le brief de Raphael : « posséder toute
+la stack de A à Z (domaine, serveur, routage, secrets, données), sans dépendre du serveur ni du dépôt
+dropcliffs d'un ami ». **En attente de validation** : aucun ticket Linear n'est créé, les identifiants sont des
+`TRA-?`. TRA-816 et TRA-817 existent déjà : ils sont référencés, pas dupliqués.
+
+## Problème
+
+La prod d'Odyssey / Track1 tourne sur un droplet DigitalOcean (`root@46.101.167.241`, « dropcliffs ») partagé
+avec les projets d'un ami, derrière un domaine (`dropcliffs.com`) et une configuration nginx que nous ne
+possédons pas : la route `/api/odyssey/` vit dans `projects/dropcliffs/deploy/nginx.conf`, hors de notre dépôt,
+et un déploiement de ce dépôt l'a déjà effacée le 2026-05-14. Notre `deploy/deploy-server.sh` ne peut que
+vérifier qu'elle existe (`grep "location /api/odyssey" /etc/nginx/sites-enabled/dropcliffs`, l.207).
+
+Trois états n'existent que sur cette machine : `/etc/odyssey-music.env` (clés Gemini, Tavily, Firecrawl, APNs ;
+écrit une fois par `deploy/bootstrap-env.sh`), `/var/lib/track1-mobile` (registre des générations et abonnés
+push) et les nœuds matérialisés à la demande dans `/opt/odyssey-music/cache` (environ 209 au 2026-11-23, objet
+de TRA-816). Le seul accès est le secret GitHub `DEPLOY_SSH_KEY` ; le Mac de Raphael n'a aucune clé.
+
+L'adresse de la prod est écrite en dur à une douzaine d'endroits : cinq scripts (`deploy/deploy-server.sh`,
+`deploy/bootstrap-env.sh`, `deploy/pull-cache.sh`, `deploy/sync-genre-cache.sh`, `scripts/deploy-web.sh`),
+trois workflows (`deploy.yml`, `sync-genre-cache.yml`, `pull-cache.yml`), `src/config.ts` (user-agent
+MusicBrainz), `scripts/verify-e2e.sh`, les docs, et les identifiants d'app `com.dropcliffs.track1*` dans
+`ios/` et `src/env.ts`.
+
+Deux faits supplémentaires, trouvés pendant la cartographie, pèsent sur le plan :
+
+- **Aucun chemin de déploiement ne fonctionne aujourd'hui.** Les workflows `deploy`, `pull-cache`,
+  `sync-genre-cache` ciblent `runs-on: [self-hosted, linux]`, et ces runners sont éteints depuis le 2026-10-24
+  (`.github/workflows/ci.yml` l.38-39, `enable-workflows.yml` l.8-9 : « enabling them would only queue jobs
+  forever »). Sans clé sur le Mac, personne ne peut déployer ni rapatrier le cache : c'est ce qui bloque TRA-816.
+- **Le serveur dépend d'un pont yt-dlp qui n'est pas dans notre dépôt.** `src/stream.ts:37` appelle
+  `http://127.0.0.1:18889/download/:videoId` (`YTDLP_BRIDGE_URL`, `src/config.ts:34`) ; l'ADR
+  `docs/adr/2026-05-19-stream-bridge.md` parle d'un pont « deployment-specific ». `deploy-server.sh` installe
+  les binaires yt-dlp et ffmpeg (l.120-130) mais rien ne lance ce pont. Seule la page web s'en sert
+  (`web/index.html:2766-2770`) ; l'app iOS, non.
+
+## Décisions à prendre par Raphael
+
+Les quatre premières viennent du brief ; les deux dernières ont été trouvées pendant la cartographie. Le plan
+est écrit avec la recommandation ; une autre réponse change les tickets marqués « (si D-Rx = …) ».
+
+- **D-R1 — Nom de domaine et registrar.**
+  - (a) *Recommandé* : un domaine dédié au projet, chez un registrar qui fournit le DNS (Cloudflare Registrar
+    au prix coûtant, ou Gandi / OVH), DNSSEC et 2FA activés, renouvellement automatique. Coût : 8 à 15 €/an
+    (`.com`, `.fr`, `.app`). Un seul hôte (l'apex) porte l'API sous `/api/odyssey/` et la page sous
+    `/labs/odyssey/` (décision D2). Le nom lui-même est le choix de Raphael : rien dans le dépôt n'en dépend
+    avant la tâche 2.6.
+  - (b) Un sous-domaine d'un domaine qu'il possède déjà : 0 €, mais mélange la zone DNS d'un autre projet et lie
+    l'identité de l'app (D-R3) à ce domaine.
+- **D-R2 — Hébergeur du serveur.**
+  - (a) *Recommandé* : Hetzner Cloud, dans un **projet Hetzner séparé** de celui des runners (le brief exige une
+    machine distincte), type partagé x86 ~2 vCPU / 4 Go / 40 Go (CX22 ou son successeur), Ubuntu 24.04 LTS,
+    option sauvegardes automatiques (+20 %). Coût : ≈ 4,5 €/mois + ≈ 1 €/mois de sauvegardes. Compte existant,
+    même outillage que `deploy/ci-runner/`.
+  - (b) DigitalOcean au nom de Raphael : ≈ 6 $/mois, continuité avec l'existant, plus cher, un compte de plus.
+  - (c) Scaleway DEV1-S : ≈ 7 €/mois, un compte de plus.
+- **D-R3 — Renommer les identifiants de bundle `com.dropcliffs.track1*`.**
+  - (a) *Recommandé* : renommer maintenant vers `<tld>.<domaine>.track1`, `.development`, `.preview`. Coût :
+    une demi-journée côté Apple (3 App IDs, une nouvelle app App Store Connect, un profil de distribution, deux
+    secrets GitHub), un ticket de code tier/2 (6.2), une nouvelle app TestFlight où les testeurs sont réinvités.
+    Gratuit avant la publication App Store, impossible après : l'identifiant de bundle d'une app publiée ne
+    change jamais.
+  - (b) Garder `com.dropcliffs.*` : 0 h maintenant ; l'identité de l'app reste pour toujours sur la marque de
+    l'ami. Dans les deux cas, la tâche 1.4 retire ces identifiants du code serveur.
+- **D-R4 — Propriétaire du compte DigitalOcean.**
+  - Si c'est l'ami (hypothèse du plan) : l'accès à l'ancien serveur passe par la clé CI `DEPLOY_SSH_KEY`
+    (décisions D4, D5) et les tâches 3.4 et 4.4 existent.
+  - Si c'est Raphael : la console DigitalOcean (Access → Reset root password, ou console de récupération)
+    permet d'ajouter sa clé publique à `root` dès aujourd'hui. TRA-816 est débloqué sur-le-champ,
+    `migrate-state.sh` s'exécute depuis son Mac, et les tâches 3.4 et 4.4 (workflows) sont supprimées.
+  - *Recommandé* : vérifier dans la console avant de valider le plan ; cela décide de deux tickets tier/3.
+- **D-R5 — Runners des workflows SSH (trouvé pendant la cartographie).**
+  - (a) *Recommandé* : passer `pull-cache.yml`, `deploy.yml` et le nouveau `migrate-state.yml` sur
+    `ubuntu-latest`. Ce sont des jobs courts (15 à 30 min) qui n'ont besoin que de `ssh`/`rsync` et du secret ;
+    le nouveau serveur accepte SSH depuis toute IP (authentification par clé uniquement). Coût : minutes GitHub
+    Actions, deux tickets tier/3 d'une ligne chacun (1.3, 4.5). `sync-genre-cache.yml` et `top-up-genres.yml`
+    restent sur `[self-hosted, linux]` : leur durée (jusqu'à 120 min) et le débit MusicBrainz sont un sujet à
+    part, hors de ce plan.
+  - (b) Rallumer les runners Hetzner : coût fixe mensuel et maintenance, mais profite aussi à
+    `sync-genre-cache`. Les tâches 1.3 et 4.5 disparaissent, `migrate-state.yml` cible `[self-hosted, linux]`.
+  - (c) Tout à la main depuis le Mac (la clé de Raphael est sur le nouveau serveur) : zéro ticket, zéro
+    déploiement continu.
+- **D-R6 — Pont yt-dlp (trouvé pendant la cartographie).**
+  - (a) *Recommandé* : reproduire un pont minimal dans notre dépôt (Partie 7, ≈ 4 pts), **en dernier**, après
+    l'inventaire de l'ancien serveur (3.5) et un essai manuel de `yt-dlp` depuis l'IP du nouveau serveur :
+    YouTube refuse souvent les IP de centres de données. Si l'essai échoue, on passe à (b).
+  - (b) Abandonner l'écoute audio de la page web sur le nouveau serveur : `/stream/` répond déjà une erreur
+    propre quand le pont manque (`bridge <status>`, `src/stream.ts:38-41`), le lecteur web ne joue pas ; l'app
+    iOS n'est pas concernée. 0 pt.
+  - (c) Réutiliser le pont de l'ami s'il s'agit d'un paquet public : on le saura à l'inventaire (3.5).
+
+## Non-buts
+
+- Redessiner les URL (`/api/odyssey/`, `/labs/odyssey/`), le port `18792`, l'utilisateur `root`, les chemins
+  `/opt/odyssey-music`, `/var/lib/track1-mobile`, `/etc/odyssey-music.env`, le défaut `API_BASE` de
+  `web/index.html:505`. La migration est un changement d'hôte, rien d'autre (D2).
+- Durcir le serveur au-delà de ce que fait déjà `deploy/ci-runner/cloud-init.yaml` (utilisateur de service non
+  root, fail2ban, WAF, supervision externe) : projet séparé.
+- Toucher au client Expo gelé `mobile/` (`mobile/.env.example`, `mobile/test/config.test.ts` gardent
+  `dropcliffs.com`), aux preuves historiques (`scripts/migrations/*.identities.json`, `scripts/proofs/`,
+  `.reviews/`), ni aux anciens plans de `docs/plans/`.
+- Changer le runner de `sync-genre-cache.yml` et `top-up-genres.yml`, la version de Node, d'Ubuntu ou de
+  nginx, ajouter un CDN.
+- Publier sur l'App Store, changer le compte Apple Developer (déjà à Raphael).
+- Modifier quoi que ce soit dans le dépôt dropcliffs. Toute demande à l'ami est une action de Raphael, écrite
+  comme telle (5.1).
+- Traduire ou enrichir les nœuds rapatriés (TRA-817, plan contenu-fr).
+
+## Cartographie (acquis vérifiés le 2026-11-30 sur `origin/main` d64d2986)
+
+- Les cinq scripts déclarent chacun `SERVER="${SERVER:-root@46.101.167.241}"` (`deploy-server.sh:13`,
+  `bootstrap-env.sh:17`, `pull-cache.sh:30`, `sync-genre-cache.sh:77`, `scripts/deploy-web.sh:22`) ; aucun ne
+  charge de clé, tous passent par l'`ssh-agent` de l'appelant ; les tests les exécutent avec de faux `ssh`,
+  `rsync`, `curl` en tête du `PATH` et posent `SERVER`/`SERVER_*` eux-mêmes.
+- Les trois workflows SSH partagent mot pour mot une étape « ssh-agent + known_hosts » (`DEPLOY_SSH_KEY`,
+  `ssh-keyscan -H 46.101.167.241`), groupe `concurrency: deploy-prod` ; `test/sync-genre-cache-workflow.test.ts`
+  et `test/pull-cache-workflow.test.ts` les lisent comme du texte (aucun parseur YAML dans `package.json`) et
+  interdisent toute valeur `SERVER*` dérivée d'un input.
+- `deploy-server.sh` écrit l'unité `odyssey-server.service` dans un heredoc quoté `<<'UNIT'` (l.141-171 :
+  `WorkingDirectory=/opt/odyssey-music`, `EnvironmentFile=/etc/odyssey-music.env`,
+  `Environment=MOBILE_STATE_DIR=/var/lib/track1-mobile`, `ExecStart=…/node_modules/.bin/tsx src/server.ts`,
+  `User=root`), extrait et exécuté par `test/scoped-slugs-deploy-flag.test.ts`.
+- Le code ne connaît pas `/api/odyssey` : nginx retire le préfixe ; les routes mobiles sont sous `/mobile/v1`
+  (`src/mobile/router.ts:47`), `/health` et `/version` à la racine (`src/server.ts:278, 287`). `PORT` vaut 18791
+  par défaut (`src/config.ts:24`) et 18792 en prod par `/etc/odyssey-music.env` (`bootstrap-env.sh:47`).
+- `bootstrap-env.sh` écrase le fichier env avec trois clés et trois constantes (l.41-47) : rejoué, il perdrait
+  les variables APNs et `MOBILE_*` documentées dans `docs/track1-builds.md:215-250`. Il passe les secrets sur la
+  ligne de commande distante (l.34).
+- L'URL de l'API entre dans l'app iOS par la variable d'Environment GitHub `TRACK1_API_BASE_URL`
+  (`ios-testflight.yml:100`), passée en réglage de build à `xcodebuild archive` (`ios/scripts/testflight.sh:63`),
+  validée par `ios/scripts/release-common.sh:21-38` (https, pas de `.example`, finit par `/mobile/v1`) et lue
+  depuis `Info.plist` (`Track1APIBaseURL`, `AppConfiguration.swift:18`). Les xcconfig ne portent que des
+  domaines `track1.example`. Rien à changer dans le code iOS pour changer d'URL.
+- Identifiants de bundle : `ios/Configurations/{Development,Preview,Production}.xcconfig:3`,
+  `ios/Track1.xcodeproj/project.pbxproj:380-385` (cibles de test), `ios/scripts/testflight.sh:17`,
+  `ios/scripts/archive.sh:16`, `ios/scripts/check.sh:635`, `src/env.ts:44` (égalité stricte des topics APNs).
+  L'app native n'enregistre aucun jeton push (aucun `registerForRemoteNotifications` dans `ios/`) : le store
+  APNs de `/var/lib/track1-mobile` est au mieux expérimental.
+- Précédent de provisionnement dans le dépôt : `deploy/ci-runner/cloud-init.yaml` (packages, `ssh_pwauth:
+  false`, ufw, swap) et `deploy/ci-runner/setup-runners.sh`.
+- Format des plans et des tickets : `docs/plans/track1-contenu-fr.md` (branche `claude/plan-contenu-fr`),
+  `.claude/skills/delivery-process/references/ticket-template.md` et `tiers.md`. `deploy/`, `.github/` et
+  `scripts/deploy-*` sont des `sensitivePath` : tier/3 automatique, PR ≤ 200 lignes.
+
+## Décisions d'archi
+
+### D1 — Une seule adresse : `deploy/target.env`, committé
+
+Un fichier `deploy/target.env` de trois lignes `KEY=value` (`ODYSSEY_SSH_TARGET`, `ODYSSEY_PUBLIC_ORIGIN`,
+`ODYSSEY_WEB_ROOT`) est la seule place qui nomme la prod. Les scripts le chargent par `deploy/target.sh`, les
+workflows le lisent dans une étape commune, les tests y lisent les valeurs attendues. Toute autre cible passe
+par `ODYSSEY_TARGET_FILE=<autre fichier>` (le nouveau serveur avant la bascule : `deploy/target.next.env` ;
+l'ancien après : `deploy/target.legacy.env`, tous committés, donc tracés). Les variables `SERVER` et `SERVER_*`
+que les tests posent gardent la priorité. Changer de serveur = une PR de trois lignes (4.1).
+*Rejeté* : des variables GitHub (`vars.*`) — non versionnées, illisibles par les tests et par un poste local ;
+une variable d'environnement par poste — pas de source unique, chaque agent devinerait.
+
+### D2 — Même topologie d'URL et de chemins sur le nouveau serveur
+
+Le nouveau domaine sert `/api/odyssey/*` (nginx retire le préfixe, comme aujourd'hui) et `/labs/odyssey/` ; le
+service garde `/opt/odyssey-music`, `/etc/odyssey-music.env`, `/var/lib/track1-mobile`, `root`, `18792`. La
+migration devient un pur changement d'hôte : les scripts, tests, docs, `web/index.html` et les anciens builds
+ne changent que par la valeur de `deploy/target.env`, et l'ami peut rediriger `dropcliffs.com` par préfixe
+(`308 https://<nouveau>$request_uri`) sans table de correspondance.
+*Rejeté* : redessiner les URL maintenant — double le diff (chemins + hôte), interdit la redirection par préfixe,
+et n'apporte rien au but du projet. Un projet « URL propres » reste possible ensuite, sur un serveur à nous.
+
+### D3 — Provisionnement en deux couches, certificats par `certonly --webroot`
+
+Couche OS : `deploy/server/cloud-init.yaml` (paquets, Node, ufw 22/80/443, swap, `ssh_pwauth: false`), collé à
+la création du serveur, sur le modèle de `deploy/ci-runner/cloud-init.yaml`. Couche service :
+`deploy/provision-server.sh`, idempotent, exécuté depuis un poste qui a la clé : dossiers d'état, clés
+autorisées, nginx rendu depuis `deploy/nginx/*.conf.tmpl` par `envsubst` sur trois variables, certificat
+Let's Encrypt par `certbot certonly --webroot` puis rendu du site final. `deploy-server.sh` garde son rôle
+(unité systemd, `npm install`, yt-dlp/ffmpeg, health) et ne touche jamais à nginx ni aux certificats.
+*Rejeté* : Ansible/Terraform — nouvel outil pour une machine ; `certbot --nginx` — réécrit notre fichier de
+site, incompatible avec un template rejoué ; Caddy — remplacerait nginx que l'équipe connaît et dont les tests
+décrivent la sémantique ; tout dans `deploy-server.sh` — chaque déploiement CI toucherait nginx et les
+certificats.
+
+### D4 — Clés : liste committée, clé CI existante pendant la transition, rotation à la coupure
+
+`deploy/server/authorized_keys` (clés publiques, donc committables) est appliqué à `/root/.ssh/authorized_keys`
+par `provision-server.sh`, avec un garde : le script refuse d'écrire si aucune clé du fichier n'est chargée dans
+l'agent local (anti-verrouillage). Le nouveau serveur accepte la clé de Raphael dès la création (console
+Hetzner) et la clé CI **existante** (sa moitié publique est lue dans le journal de la première exécution de
+`migrate-state`, `ssh-add -L`), pour que la même identité `DEPLOY_SSH_KEY` atteigne les deux serveurs pendant
+la transition. À la coupure, Raphael génère une nouvelle paire, la PR retire l'ancienne clé publique, le secret
+est remplacé (5.6) : la clé dont la provenance est inconnue (l'ami l'a peut-être générée) ne survit pas à
+l'ancien serveur.
+*Rejeté* : une nouvelle clé CI dès le jour 1 — la CI perdrait l'ancien serveur, la migration des états
+dépendrait de l'ami ; l'édition manuelle d'`authorized_keys` — aucune trace, verrouillage possible.
+
+### D5 — Les états se copient serveur à serveur par un script, jamais à la main
+
+`deploy/migrate-state.sh` lit deux fichiers cible (source, destination) et copie `/etc/odyssey-music.env`, le
+fichier `.p8` qu'il nomme, et `/var/lib/track1-mobile/`, service destination arrêté, sans jamais afficher une
+valeur. Sans `--apply`, il imprime un inventaire sans secret (noms de clés, tailles, unités, ports écoutés) :
+c'est aussi lui qui répond aux inconnues du brief (contenu exact du fichier env, nature du pont yt-dlp). Il
+s'exécute depuis le poste qui tient les deux clés : la CI (`migrate-state.yml`) tant que le Mac de Raphael n'a
+pas la clé de l'ancien serveur, son Mac sinon (D-R4).
+*Rejeté* : reconstruire l'env depuis le `.env` local — perd ce qu'on ne connaît pas (`bootstrap-env.sh` reste
+le chemin « serveur vierge », corrigé en 2.4) ; copie par l'ami — fichiers de secrets manipulés à la main,
+dépendance externe sur le chemin critique.
+
+### D6 — Les nœuds ne transitent que par le dépôt
+
+Les nœuds JIT suivent le canal existant : `pull-cache` (TRA-816, puis 5.3) → PR → `cache/` committé → premier
+déploiement (`deploy-server.sh` l.81-82 copie `cache/` sur un serveur vide) et `sync-genre-cache.sh --apply`
+pour les suivants. `migrate-state.sh` ne touche pas au cache.
+*Rejeté* : `rsync` direct du cache ancien → nouveau — contourne `scripts/ci/pull-cache-validate.ts` et le canal
+d'union, et créerait deux vérités le temps du double run.
+
+## Découpage
+
+`[P]` = parallélisable dans sa vague ; 1 pt ≈ 1,5 h ; chaque tâche < 300 lignes de diff écrit (200 pour un
+tier/3), tests compris. `deploy/`, `.github/` et `scripts/deploy-*` s'escaladent en tier/3 automatiquement
+(`scripts/ci/review-gate-policy.ts`). « Action de Raphael » = pas de PR de code, ou une PR de quelques lignes
+qu'il ouvre lui-même ; ces tâches sont des tickets Linear assignés à Raphael. « (si D-Rx = a) » = la tâche
+n'existe que si la décision tombe ainsi.
+
+### Partie 1 — Une seule adresse (refactor, prod inchangée)
+
+Livrable seul : après cette partie, la prod est la même, mais `deploy/target.env` est la seule place qui la
+nomme, et le code serveur ne connaît plus les identifiants de bundle.
+
+- [ ] TRA-? 1.1 [P] Déclarer la cible de déploiement dans `deploy/target.env` et la faire lire par les six scripts — tier/3, 3 pts
+- [ ] TRA-? 1.2 Lire `deploy/target.env` dans les trois workflows SSH — tier/3, 2 pts (après 1.1)
+- [ ] TRA-? 1.3 Passer `pull-cache.yml` sur `ubuntu-latest` et le réactiver — tier/3, 1 pt (après 1.2 ; si D-R5 = a ; débloque TRA-816)
+- [ ] TRA-? 1.4 [P] Retirer les identifiants de bundle en dur de `src/env.ts` — tier/2, 1 pt
+- [ ] TRA-? 1.5 [P] Docs : désigner `deploy/target.env` comme seule adresse de la prod — tier/1, 1 pt
+
+### Partie 2 — Un serveur reproductible (code sans effet sur la prod, puis création)
+
+Livrable seul : un serveur vierge devient un serveur Odyssey complet (TLS, nginx, dossiers) avec trois scripts
+du dépôt ; la prod courante n'est pas touchée tant que `deploy/target.env` ne change pas.
+
+- [ ] TRA-? 2.1 [P] Écrire `deploy/server/cloud-init.yaml` — tier/3, 2 pts
+- [ ] TRA-? 2.2 [P] Écrire les templates nginx `deploy/nginx/odyssey-bootstrap.conf.tmpl` et `odyssey.conf.tmpl` — tier/3, 1 pt
+- [ ] TRA-? 2.3 Écrire `deploy/provision-server.sh` et `deploy/server/authorized_keys` — tier/3, 3 pts (après 1.1, 2.2)
+- [ ] TRA-? 2.4 [P] Rendre `deploy/bootstrap-env.sh` non destructif et complet — tier/3, 2 pts (après 1.1)
+- [ ] TRA-? 2.5 Écrire le runbook `docs/server.md` — tier/1, 2 pts (après 2.3, 2.4, 3.3)
+- [ ] TRA-? 2.6 Action de Raphael : acheter le domaine, créer le serveur, poser le DNS, provisionner — 2 h (après 2.1, 2.3 ; D-R1, D-R2)
+
+### Partie 3 — Migration des états (exige l'ancien serveur)
+
+Livrable seul : le nouveau serveur porte les trois états et sert l'API et la page sur le nouveau domaine ;
+l'ancien continue de servir les builds existants.
+
+- [ ] TRA-816 3.1 (existant, In Progress) Ramener dans le dépôt les nœuds créés en prod — débloqué par 1.3 ou par D-R4 ; TRA-817 en dépend et reste hors de ce plan
+- [ ] TRA-? 3.2 Écrire `deploy/migrate-state.sh` : inventaire sans secret — tier/3, 2 pts (après 1.1)
+- [ ] TRA-? 3.3 Ajouter `--apply` à `deploy/migrate-state.sh` : copie des trois états — tier/3, 2 pts (après 3.2)
+- [ ] TRA-? 3.4 Écrire `.github/workflows/migrate-state.yml` — tier/3, 2 pts (après 3.3 ; si D-R4 = ami)
+- [ ] TRA-? 3.5 Action de Raphael : autoriser la clé CI sur le nouveau serveur, lire l'inventaire, copier les états — 2 h (après 2.6, 3.4)
+- [ ] TRA-? 3.6 Action de Raphael : premier déploiement sur le nouveau serveur — 2 h (après 3.5, TRA-816)
+
+### Partie 4 — Bascule du dépôt et de l'app
+
+Livrable seul : le dépôt et la build TestFlight courante parlent au nouveau serveur ; l'ancien reste debout
+pour les anciens builds.
+
+- [ ] TRA-? 4.1 Basculer `deploy/target.env` sur le nouveau serveur, garder l'ancien dans `deploy/target.legacy.env` — tier/3, 1 pt (après 3.6)
+- [ ] TRA-? 4.2 [P] Pointer le user-agent MusicBrainz sur le nouveau domaine — tier/2, 1 pt (après 2.6)
+- [ ] TRA-? 4.3 Action de Raphael : `TRACK1_API_BASE_URL` sur le nouveau domaine, build TestFlight, vérification sur iPhone — 1 h (après 4.1)
+- [ ] TRA-? 4.4 Ajouter l'input booléen `legacy` à `pull-cache.yml` — tier/3, 1 pt (après 4.1 ; si D-R4 = ami)
+- [ ] TRA-? 4.5 Passer `deploy.yml` sur `ubuntu-latest` et le réactiver — tier/3, 1 pt (après 4.1 ; si D-R5 = a)
+
+### Partie 5 — Double run et coupure
+
+Livrable seul : l'ancien serveur ne sert plus rien à nous, la clé CI partagée est remplacée, le dépôt ne connaît
+plus que le nouveau serveur.
+
+- [ ] TRA-? 5.1 Action de Raphael : prévenir l'ami et lui demander la redirection 308 à la date de coupure — 1 h (dès 4.1)
+- [ ] TRA-? 5.2 Action de Raphael : fenêtre de recouvrement, trois semaines minimum — 1 h/semaine (après 4.3)
+- [ ] TRA-? 5.3 Action de Raphael : dernier rapatriement depuis l'ancien serveur et union vers le nouveau — 2 h (après 5.2 ; 4.4 ou D-R4)
+- [ ] TRA-? 5.4 Action de Raphael : coupure chez l'ami et vérification de la redirection — 1 h (après 5.3)
+- [ ] TRA-? 5.5 Nettoyer le dépôt : `target.legacy.env`, input `legacy`, ADR de sortie — tier/3, 1 pt (après 5.4)
+- [ ] TRA-? 5.6 Action de Raphael : rotation de la clé CI — 1 h (après 5.4)
+
+### Partie 6 — Identité de l'app (si D-R3 = a)
+
+Livrable seul, indépendant du serveur ; à faire avant d'inviter des testeurs externes.
+
+- [ ] TRA-? 6.1 Action de Raphael : App IDs, app App Store Connect, profil et secrets pour les nouveaux identifiants — 2 h (D-R1 connu)
+- [ ] TRA-? 6.2 Renommer les identifiants de bundle dans `ios/`, les scripts, les tests et les docs — tier/2, 2 pts (après 6.1)
+- [ ] TRA-? 6.3 Action de Raphael : topics APNs sur le nouveau serveur, nouvelle build TestFlight, testeurs réinvités — 1 h (après 1.4, 6.2)
+
+### Partie 7 — Pont yt-dlp (si D-R6 = a ; après l'inventaire 3.5)
+
+Livrable seul : la page web rejoue l'audio sur le nouveau serveur sans aucun composant de l'ami.
+
+- [ ] TRA-? 7.1 Écrire le pont minimal `src/ytdlp-bridge.ts` — tier/2, 3 pts (après un essai manuel de yt-dlp depuis le nouveau serveur)
+- [ ] TRA-? 7.2 Lancer le pont par une unité systemd écrite par `deploy-server.sh` — tier/3, 1 pt (après 7.1)
+
+### Ordre d'attaque
+
+1. Avant tout : Raphael tranche D-R1 à D-R6 et vérifie D-R4 dans la console DigitalOcean.
+2. Vague A, en parallèle (aucun fichier commun) : 1.1, 1.4, 1.5, 2.1, 2.2. Raphael : 2.6 (achat du domaine,
+   création du serveur avec le cloud-init de 2.1 dès qu'il est mergé) et 6.1 si D-R3 = a.
+3. Vague B : 1.2, 2.4, 3.2 (après 1.1) ; 2.3 (après 2.2).
+4. Vague C : 1.3 (après 1.2), 3.3 (après 3.2), 6.2 (après 6.1). Raphael : fin de 2.6 (DNS, provision).
+5. Vague D : 3.4 (après 3.3), 2.5 (après 2.3, 2.4, 3.3). Raphael : TRA-816 via `pull-cache` (1.3), puis 3.5,
+   puis 3.6.
+6. Vague E : 4.1 et 4.2 (après 3.6). Raphael : 4.3, 5.1, 6.3. Puis 4.4 et 4.5.
+7. Vague F, trois semaines ou plus : 5.2 ; en parallèle, essai yt-dlp puis 7.1 et 7.2 si D-R6 = a.
+8. Vague G, Raphael : 5.3, 5.4, 5.6. Puis 5.5.
+
+Total : 18 tâches de code (35 pts) et 14 actions de Raphael (≈ 18 h). Chemin critique : 1.1 → 2.3 → 2.6 →
+3.3 → 3.5 → 3.6 → 4.1 → 4.3 → trois semaines → 5.3 → 5.4. Voisinage : TRA-816 et TRA-817 (plan contenu-fr,
+Partie 5) utilisent `pull-cache` et `sync-genre-cache` : 1.1 et 1.2 ne changent pas leurs commandes, seulement
+l'origine de l'hôte.
+
+## Risques
+
+- **R1 — L'ancien serveur disparaît ou perd la route avant la fin** (redéploiement dropcliffs comme le
+  2026-05-14, droplet éteint). Garde-fou : TRA-816 et 3.5 sont les premières actions qui touchent l'ancien
+  serveur ; après 3.6, la bascule ne dépend plus de lui ; perte maximale = les JIT écrits après le dernier
+  `pull-cache` et un store push que l'app native n'alimente pas.
+- **R2 — Un secret fuit dans un journal CI** (`migrate-state`). Garde-fou : `set +x` imposé, copie par tubes
+  `ssh | ssh` sans variable intermédiaire, inventaire limité aux noms de clés ; un test refuse tout `echo`,
+  `cat` ou `printf` du fichier env vers la sortie standard ; l'artefact du job est le seul journal conservé.
+- **R3 — Verrouillage SSH** (`authorized_keys` réécrit sans la clé de Raphael). Garde-fou : `provision-server.sh`
+  exige qu'au moins une clé du fichier committé soit dans `ssh-add -L` ; console Hetzner en secours.
+- **R4 — Limite Let's Encrypt** (5 certificats par semaine pour le même nom) si le provisionnement est rejoué
+  mal. Garde-fou : `certonly` sauté quand le certificat existe, drapeau `--tls-staging` pour les répétitions,
+  `certbot renew --dry-run` dans les critères de 2.6.
+- **R5 — Les anciens builds TestFlight cassent à la coupure.** Garde-fou : double run (5.2), nouvelle build dès
+  4.3, redirection 308 demandée à l'ami (5.1) ; TestFlight pousse la nouvelle build automatiquement.
+- **R6 — Divergence du cache pendant le double run** (JIT écrits sur les deux serveurs). Garde-fou : D6 ; le
+  dernier `pull-cache` depuis `target.legacy.env` (5.3) passe par `pull-cache-validate.ts`, qui refuse un nœud
+  changé, puis l'union est poussée vers le nouveau serveur par le canal des migrations.
+- **R7 — YouTube bloque l'IP Hetzner** et le pont yt-dlp ne sert à rien. Garde-fou : essai manuel avant 7.1 ;
+  D-R6 (b) en repli, à coût nul.
+- **R8 — Aucun runner pour les workflows SSH** tant que D-R5 n'est pas tranchée. Garde-fou : tous les scripts
+  s'exécutent depuis le Mac de Raphael, dont la clé est sur le nouveau serveur dès 2.6 ; seule la copie depuis
+  l'ancien serveur a besoin de la CI ou de D-R4.
+- **R9 — `bootstrap-env.sh` écrase le fichier env** (bogue latent, l.41). Garde-fou : 2.4 avant toute
+  utilisation ; `migrate-state.sh --apply` refuse d'écraser un fichier env présent sans `--force`.
+- **R10 — Premier déploiement continu après des semaines sans déploiement.** `deploy.yml` n'a pas tourné
+  depuis le 2026-10-24 : le premier run déploie tout `main`. Garde-fou : 4.5 ne passe sur `ubuntu-latest`
+  qu'après 4.1, pour que ce premier run vise le nouveau serveur, déjà déployé à la main en 3.6 avec le même
+  `main`.
+
+## Critères de sortie
+
+- `grep -rn -E "dropcliffs|46\.101\.167\.241" deploy/ scripts/*.sh .github/workflows src/ ios/ docs/track1-*.md
+  docs/server.md` ne rend rien (après 5.5 ; `deploy/target.legacy.env` toléré entre 4.1 et 5.5). Les non-buts
+  (`mobile/`, preuves historiques, anciens plans) ne sont pas comptés.
+- `https://<nouveau>/api/odyssey/health` répond `ok:true`, `/api/odyssey/version` rend le SHA de `main`,
+  `/labs/odyssey/` charge la page et sa recherche, `/api/odyssey/mobile/v1/catalog` répond 200 ; le certificat
+  est émis par Let's Encrypt et `certbot renew --dry-run` passe.
+- La build TestFlight courante embarque `Track1APIBaseURL = https://<nouveau>/api/odyssey/mobile/v1` (vérifié
+  par `ios/scripts/testflight.sh:76-79`) et le journal nginx du nouveau serveur montre son trafic.
+- Le nombre de nœuds de `/api/odyssey/data.json` sur le nouveau serveur est supérieur ou égal à celui de
+  l'ancien le jour de la coupure ; `/etc/odyssey-music.env` du nouveau a les mêmes clés que l'ancien ;
+  `/var/lib/track1-mobile` est copié.
+- Une PR de trois lignes sur `deploy/target.env` suffit à changer de serveur (prouvé par 4.1).
+- Un serveur vierge se reconstruit en suivant `docs/server.md` avec `cloud-init.yaml`, `provision-server.sh`,
+  `bootstrap-env.sh`, `deploy-server.sh`, `deploy-web.sh` (prouvé par 2.6 et 3.6).
+- Côté ami : service arrêté, redirection 308 en place (ou refus noté dans le ticket 5.4), clé CI retirée ;
+  `DEPLOY_SSH_KEY` remplacé par une clé générée par Raphael (5.6).
+- Si D-R3 = a : `grep -rn com.dropcliffs ios/ src/ test/ docs/` ne rend rien et un push de test arrive sur la
+  nouvelle app.
+
+## Tickets proposés (format `ticket-template.md`, à créer après validation)
+
+Les tâches « Action de Raphael » suivent le même gabarit, avec un contrat réduit aux commandes à lancer et des
+critères vérifiables par lui ; elles n'ont pas de PR de code, ou une PR de quelques lignes qu'il ouvre lui-même.
+
+### TRA-? (1.1) — Déclarer la cible de déploiement dans `deploy/target.env` et la faire lire par les six scripts
+
+```markdown
+## Contexte
+Cinq scripts écrivent `SERVER="${SERVER:-root@46.101.167.241}"` et quatre d'entre eux écrivent aussi des URL
+`https://dropcliffs.com/...` ou le chemin `/opt/dropcliffs/labs/odyssey`. Changer de serveur demande aujourd'hui
+onze modifications coordonnées. Ce ticket crée la seule source d'adresse du projet et y branche les scripts.
+Aucun comportement ne change : les valeurs sont celles de la prod actuelle. Plan :
+docs/plans/sortie-dropcliff.md#partie-1 (décision D1).
+
+## Portée
+Fichiers à créer :
+- `deploy/target.env` — trois lignes `KEY=value`, commentaire d'en-tête daté qui dit que c'est la seule adresse
+- `deploy/target.sh` — fonctions `load_deploy_target` et `deploy_target_value`
+- `test/deploy-target.test.ts`
+Fichiers à modifier :
+- `deploy/deploy-server.sh` — l.13 (`SERVER`), l.207 (grep nginx), l.231 (fumée)
+- `deploy/bootstrap-env.sh` — l.17
+- `deploy/pull-cache.sh` — l.30
+- `deploy/sync-genre-cache.sh` — l.77, l.100-101 (`SERVER_HEALTH_URL`, `SERVER_VERSION_URL`)
+- `scripts/deploy-web.sh` — l.22-23 (`SERVER`, `TARGET`), l.117 (fumée)
+- `scripts/verify-e2e.sh` — l.29 (`MOBILE_API_URL`)
+- `test/pull-cache-script.test.ts` — l.159 : l'hôte attendu se lit dans `deploy/target.env`
+Hors-scope explicite :
+- Les workflows `.github/workflows/*` (ticket 1.2).
+- Le contenu des heredocs quotés `<<'REMOTE'` et `<<'UNIT'` de `deploy-server.sh`, hors la ligne 207 : les
+  chemins serveur ne changent pas (D2).
+- `src/`, `ios/`, `mobile/`, `docs/` (ticket 1.5), `deploy/ci-runner/`.
+
+## Contrat
+    # deploy/target.env — the only file that names the production host. Plain KEY=value, no quotes, no expansion.
+    ODYSSEY_SSH_TARGET=root@46.101.167.241
+    ODYSSEY_PUBLIC_ORIGIN=https://dropcliffs.com
+    ODYSSEY_WEB_ROOT=/opt/dropcliffs/labs/odyssey
+
+    # deploy/target.sh — sourced by every deploy script once REPO_ROOT is known
+    load_deploy_target            # reads ${ODYSSEY_TARGET_FILE:-$REPO_ROOT/deploy/target.env}
+                                  # exit 2, naming the file and the key, if a key is missing or malformed
+                                  # then: SERVER="${SERVER:-$ODYSSEY_SSH_TARGET}"
+                                  #       PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-$ODYSSEY_PUBLIC_ORIGIN}"
+                                  #       WEB_ROOT="${TARGET:-$ODYSSEY_WEB_ROOT}"   (deploy-web.sh keeps TARGET)
+    deploy_target_value FILE KEY  # prints the validated value of KEY in FILE, exit 2 otherwise (used by 3.2)
+
+Règles de format, les mêmes pour le fichier et pour l'étape des workflows (1.2) : seules les lignes
+`^[A-Z_]+=[^[:space:]]+$`, les commentaires `#` et les lignes vides sont acceptés ; `ODYSSEY_SSH_TARGET` suit
+`^[a-z_][a-z0-9_-]*@[A-Za-z0-9.-]+$` ; `ODYSSEY_PUBLIC_ORIGIN` suit `^https://[a-z0-9.-]+$` (ni chemin ni barre
+finale) ; `ODYSSEY_WEB_ROOT` est un chemin absolu. Le fichier est validé ligne à ligne avant d'être sourcé.
+Dérivés : `deploy-server.sh` l.231 → `$PUBLIC_ORIGIN/api/odyssey/health` ; `sync-genre-cache.sh` l.100-101 →
+`$PUBLIC_ORIGIN/api/odyssey/health` et `/version` ; `deploy-web.sh` l.117 → `$PUBLIC_ORIGIN/labs/odyssey/` ;
+`verify-e2e.sh` l.29 → `$PUBLIC_ORIGIN/api/odyssey/mobile/v1`. `deploy-server.sh` l.207 devient un grep
+récursif sur `/etc/nginx/sites-enabled/` (le fichier s'appelle `dropcliffs` sur l'ancien serveur, `odyssey`
+sur le nouveau ; le contrôle garde son sens sur les deux).
+
+## Critères d'acceptation
+- [ ] `deploy/target.env` contient exactement les trois clés, aux valeurs actuelles de la prod.
+- [ ] Aucun des six scripts ne contient plus `46.101.167.241`, `dropcliffs.com` ni `/opt/dropcliffs`
+      (assertion de `test/deploy-target.test.ts`).
+- [ ] `ODYSSEY_TARGET_FILE=<fichier temporaire>` change l'hôte de `deploy/pull-cache.sh` : le faux `rsync` du
+      test existant voit le nouvel hôte dans sa source.
+- [ ] Un fichier cible auquel manque une clé, ou dont une valeur est mal formée, fait sortir le script en code 2
+      avant tout appel `ssh`/`rsync`, avec le nom de la clé dans le message.
+- [ ] `SERVER=...` posé par l'appelant garde la priorité : `test/genre-cache-sync.test.ts` et
+      `test/migration-channel-*.test.ts` passent sans modification.
+- [ ] `test/scoped-slugs-deploy-flag.test.ts` passe sans modification.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/deploy-target.test.ts` — format du fichier committé ; `load_deploy_target` sur un fichier
+  valide, un fichier sans clé, une valeur avec espace, une origine avec chemin ; priorité de `SERVER` ;
+  `deploy_target_value` ; absence de littéraux dans les six scripts.
+- intégration : `test/pull-cache-script.test.ts` adapté (hôte lu dans le fichier).
+
+## Tier de risque
+tier/3 — `deploy/` et `scripts/deploy-*` sont des `sensitivePath`. Diff ≤ 200 lignes : si le test déborde,
+scinder l'assertion d'absence de littéraux dans un second fichier de test, pas le code.
+
+## Notes d'implémentation
+- `pull-cache.sh:31` et `sync-genre-cache.sh:78` calculent déjà `REPO_ROOT` ; `deploy-server.sh` et
+  `scripts/deploy-web.sh` aussi. Sourcer `deploy/target.sh` juste après.
+- Les tests exécutent les scripts avec de faux `ssh`/`rsync`/`curl` en tête du `PATH` et posent `SERVER` ou
+  `SERVER_*_REMOTE` : ne pas casser cette priorité.
+- Pas de `eval`, pas de `source` d'un fichier non validé. Commentaires en anglais, datés, qui disent pourquoi
+  (convention de `src/` et de `deploy/`).
+```
+
+### TRA-? (1.2) — Lire `deploy/target.env` dans les trois workflows SSH
+
+```markdown
+## Contexte
+`deploy.yml`, `sync-genre-cache.yml` et `pull-cache.yml` écrivent l'IP de la prod dans `ssh-keyscan -H
+46.101.167.241` ; `deploy.yml` et `sync-genre-cache.yml` écrivent des URL `https://dropcliffs.com/...` dans leurs
+fumées. Après 1.1, ces valeurs ont une source unique ; ce ticket la fait lire par les workflows. Aucun
+comportement ne change. Plan : docs/plans/sortie-dropcliff.md#partie-1 (décision D1).
+
+## Portée
+Fichiers à modifier :
+- `.github/workflows/deploy.yml` — l.64 (keyscan), l.83-86 (fumées)
+- `.github/workflows/sync-genre-cache.yml` — l.80 (keyscan), l.182 (curl data.json)
+- `.github/workflows/pull-cache.yml` — l.80 (keyscan)
+- `test/sync-genre-cache-workflow.test.ts` — assertion « verifies the server's data.json taxonomy after a real
+  apply » (URL) ; nouvelle assertion : l'étape de lecture est reprise mot pour mot dans les trois workflows
+- `test/pull-cache-workflow.test.ts` — même nouvelle assertion
+- `test/deploy-target.test.ts` — l'absence de littéraux couvre aussi les trois workflows
+Hors-scope explicite :
+- `runs-on` des workflows (tickets 1.3 et 4.5).
+- `ios-testflight.yml`, `top-up-genres.yml`, `ci.yml`, `enable-workflows.yml`.
+- L'étape « ssh-agent + known_hosts » elle-même, hors la ligne `ssh-keyscan`.
+
+## Contrat
+Une étape nommée `Read deployment target`, identique dans les trois workflows, placée avant l'étape SSH : elle
+lit `deploy/target.env` avec la règle de format de 1.1 (regex, pas `source`), échoue si une des trois clés
+manque, et ajoute à `$GITHUB_ENV` les trois clés plus `ODYSSEY_SSH_HOST` (la partie après `@`). Ensuite :
+`ssh-keyscan -H "$ODYSSEY_SSH_HOST"` et les fumées en `"$ODYSSEY_PUBLIC_ORIGIN/api/odyssey/health"`,
+`/api/odyssey/version`, `/labs/odyssey/`, `/api/odyssey/data.json`. Aucune valeur ne vient d'un
+`${{ inputs.* }}`.
+
+## Critères d'acceptation
+- [ ] Les trois workflows ne contiennent plus `46.101.167.241` ni `dropcliffs.com`.
+- [ ] L'étape `Read deployment target` est textuellement identique dans les trois workflows (test, sur le modèle
+      de « reuses the deploy job's ssh-agent + known_hosts wrapper step verbatim »).
+- [ ] L'étape SSH reste identique mot pour mot dans les trois workflows (test existant).
+- [ ] Le bloc shell de l'étape, extrait du YAML et exécuté par `bash` dans le test avec un `GITHUB_ENV`
+      temporaire, produit les quatre lignes attendues sur le fichier committé et sort en erreur sur un fichier
+      sans `ODYSSEY_PUBLIC_ORIGIN`.
+- [ ] Les assertions existantes « never derives a SERVER* value from a workflow input » restent vraies.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : les assertions ci-dessus dans les deux fichiers de test de workflow (texte + exécution du bloc
+  shell, comme le `it.each` de `sync-genre-cache-workflow.test.ts` le fait pour `MIGRATION_ARGS`).
+- intégration : aucune.
+
+## Tier de risque
+tier/3 — `.github/`. Diff ≤ 200 lignes.
+
+## Notes d'implémentation
+- Aucun parseur YAML dans le dépôt : les tests découpent les étapes sur `\n      - ` et travaillent au regex.
+  Garder l'indentation exacte des trois fichiers.
+- Les scripts appelés par les workflows chargent eux-mêmes `deploy/target.env` (1.1) : l'étape ne sert qu'au
+  `ssh-keyscan` et aux fumées. Ne pas poser `SERVER` dans l'environnement du job.
+```
+
+### TRA-? (1.3) — Passer `pull-cache.yml` sur `ubuntu-latest` et le réactiver
+
+```markdown
+## Contexte
+`pull-cache.yml` cible `runs-on: [self-hosted, linux]`, des runners éteints depuis le 2026-10-24 : TRA-816
+(rapatrier les nœuds créés en prod) attend depuis parce que personne ne peut l'exécuter. Le job n'a besoin que
+de `ssh`, `rsync`, Node et du secret `DEPLOY_SSH_KEY` : un runner GitHub suffit. Ce ticket débloque TRA-816
+sans toucher au serveur. Plan : docs/plans/sortie-dropcliff.md#partie-1 (décision D-R5 = a).
+**Conditionnel** : n'existe que si D-R5 = a.
+
+## Portée
+Fichiers à modifier :
+- `.github/workflows/pull-cache.yml` — `runs-on: ubuntu-latest`, commentaire daté sur le modèle de
+  `ci.yml` l.38-39 (TRA-703)
+- `.github/workflows/enable-workflows.yml` — ajouter `pull-cache` à la liste des workflows réactivés, corriger
+  le commentaire l.8-9
+- `test/pull-cache-workflow.test.ts` — assertion « runners Linux »
+- `test/native-ci-triggers.test.ts` — liste des workflows réactivés par `enable-workflows`
+Hors-scope explicite :
+- `deploy.yml` (4.5), `sync-genre-cache.yml`, `top-up-genres.yml` : restent sur `[self-hosted, linux]`.
+- Les étapes d'isolation de `HOME` : inoffensives sur un runner hébergé, on les garde.
+
+## Contrat
+`jobs.<job>.runs-on: ubuntu-latest` ; `enable-workflows.yml` énumère `pull-cache.yml` ; rien d'autre ne change.
+
+## Critères d'acceptation
+- [ ] `pull-cache.yml` tourne sur `ubuntu-latest` et le commentaire dit depuis quand et pourquoi.
+- [ ] `enable-workflows.yml` réactive `pull-cache` ; `test/native-ci-triggers.test.ts` épingle la nouvelle liste.
+- [ ] Après merge, un `workflow_dispatch` de `pull-cache` sans `apply` atteint l'étape `bash deploy/pull-cache.sh`
+      (succès, ou échec SSH explicite si l'ancien serveur refuse les IP GitHub : dans ce cas, noter le refus dans
+      TRA-816 et basculer sur D-R4).
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : les deux fichiers de test de workflow cités.
+- intégration : le `workflow_dispatch` ci-dessus, lancé par Raphael, lien du run dans la PR.
+
+## Tier de risque
+tier/3 — `.github/`.
+
+## Notes d'implémentation
+- `enable-workflows.yml` se déclenche sur push `main` : le merge suffit à réactiver `pull-cache`.
+- Ne pas reproduire ce changement sur `deploy.yml` ici : son premier run déploierait tout `main` sur le serveur
+  courant (risque R10) ; il attend 4.1.
+```
+
+### TRA-? (1.4) — Retirer les identifiants de bundle en dur de `src/env.ts`
+
+```markdown
+## Contexte
+`src/env.ts:44` n'accepte que `APNS_TOPIC_PRODUCTION === "com.dropcliffs.track1"` et
+`APNS_TOPIC_PREVIEW === "com.dropcliffs.track1.preview"`. Le serveur connaît donc l'identité de l'app, et la
+renommer (D-R3) exigerait un déploiement coordonné. Ce ticket remplace l'égalité par une règle de forme qui
+garde le garde-fou d'origine (valeurs inversées ou mal tapées). Les valeurs actuelles restent acceptées : aucun
+comportement ne change en prod. Plan : docs/plans/sortie-dropcliff.md#partie-1.
+
+## Portée
+Fichiers à modifier :
+- `src/env.ts` — l.28-32 (lecture), l.44 (validation)
+- `test/env.test.ts` — nouveaux cas sur `readApnsPushConfiguration`
+Hors-scope explicite :
+- `test/mobile/apns-sender.test.ts` : ses topics littéraux restent valides, ne pas y toucher.
+- `ios/`, `deploy/`, les valeurs de `/etc/odyssey-music.env`.
+
+## Contrat
+`readApnsPushConfiguration` garde sa signature et son comportement tout-ou-rien. Validation des topics :
+`APNS_TOPIC_PRODUCTION` suit `^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$` et fait au plus 155 caractères ;
+`APNS_TOPIC_PREVIEW` vaut exactement `${APNS_TOPIC_PRODUCTION}.preview`. Toute autre valeur lève l'erreur
+existante, dont le message nomme la variable fautive.
+
+## Critères d'acceptation
+- [ ] Les valeurs actuelles (`com.dropcliffs.track1`, `com.dropcliffs.track1.preview`) sont acceptées.
+- [ ] Un couple `fr.exemple.track1` / `fr.exemple.track1.preview` est accepté.
+- [ ] Les deux valeurs inversées sont refusées ; un preview qui n'est pas `production + ".preview"` est refusé ;
+      une production sans point est refusée ; le message nomme la variable.
+- [ ] Le groupe partiel (une des cinq variables APNs vide) lève toujours l'erreur existante.
+- [ ] Un commentaire daté explique pourquoi l'identifiant quitte le code (renommage de l'app sans déploiement
+      serveur).
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : les cinq critères ci-dessus dans `test/env.test.ts`.
+- intégration : aucune.
+
+## Tier de risque
+tier/2 — logique de validation locale, sans effet de bord.
+
+## Notes d'implémentation
+- `exactOptionalPropertyTypes` est actif. Pas de `any`. Commentaires en anglais.
+- Ne pas déplacer la validation dans `src/config.ts` : `loadEnv()` est appelé au boot (`src/server.ts:84`) et
+  `test/env.test.ts` la couvre là.
+```
+
+### TRA-? (1.5) — Docs : désigner `deploy/target.env` comme seule adresse de la prod
+
+```markdown
+## Contexte
+`docs/track1-api.md` et `docs/track1-testflight.md` donnent des commandes et des règles avec `dropcliffs.com`
+en dur ; `docs/track1-builds.md` explique l'exploitation sans dire d'où vient l'hôte SSH. Après 1.1, la réponse
+est `deploy/target.env`. Ce ticket aligne les docs sans changer le fond. Plan :
+docs/plans/sortie-dropcliff.md#partie-1.
+
+## Portée
+Fichiers à modifier :
+- `docs/track1-api.md` — l.440, l.465, l.472 : `MOBILE_API_URL` et l'URL `/version` deviennent
+  `<ODYSSEY_PUBLIC_ORIGIN>/api/odyssey/...`, avec une phrase qui renvoie à `deploy/target.env`
+- `docs/track1-builds.md` — section « Rappels et transport historique » (l.215-250) : une phrase sur l'origine
+  de l'hôte SSH (`deploy/target.env`, surcharges `SERVER` et `ODYSSEY_TARGET_FILE`)
+- `docs/track1-testflight.md` — l.194-200 (section 3.3) : la valeur de `TRACK1_API_BASE_URL` est
+  `<ODYSSEY_PUBLIC_ORIGIN>/api/odyssey/mobile/v1`, origine lue dans `deploy/target.env`
+Hors-scope explicite :
+- Les identifiants `com.dropcliffs.track1*` cités dans ces docs (Partie 6).
+- `docs/plans/*`, `docs/adr/*`, `mobile/`, `README.md`.
+
+## Contrat
+Aucun. Les trois docs ne citent plus d'hôte ni de domaine de prod ; elles citent le fichier qui le porte.
+
+## Critères d'acceptation
+- [ ] `grep -n -E "dropcliffs\.com|46\.101" docs/track1-api.md docs/track1-builds.md docs/track1-testflight.md`
+      ne rend rien.
+- [ ] Chacune des trois docs contient la chaîne `deploy/target.env`.
+- [ ] Les commandes citées restent copiables : la variable à remplacer est entre chevrons.
+
+## Tests attendus
+- unitaire : aucun (doc).
+- intégration : aucune.
+
+## Tier de risque
+tier/1 — documentation.
+
+## Notes d'implémentation
+- Français dans les docs, identifiants de code en anglais. Ne pas réécrire les sections au-delà des lignes
+  citées.
+```
+
+### TRA-? (2.1) — Écrire `deploy/server/cloud-init.yaml`
+
+```markdown
+## Contexte
+Le nouveau serveur doit être reproductible depuis notre dépôt (brief, étape 3). La couche OS (paquets, Node,
+pare-feu, swap, SSH par clé seulement) se décrit en cloud-init, collé dans le champ « user data » à la création
+du serveur Hetzner, comme `deploy/ci-runner/cloud-init.yaml` le fait pour les runners. Ce fichier ne touche à
+aucun serveur existant. Plan : docs/plans/sortie-dropcliff.md#partie-2 (décision D3).
+
+## Portée
+Fichiers à créer :
+- `deploy/server/cloud-init.yaml`
+- `test/server-cloud-init.test.ts`
+Hors-scope explicite :
+- nginx, certificats, dossiers d'état, clés autorisées : `provision-server.sh` (2.3).
+- Tout secret, toute clé publique : la clé de Raphael est fournie par la console Hetzner, la clé CI par 2.3.
+- `deploy/ci-runner/cloud-init.yaml` : inchangé.
+
+## Contrat
+Image Ubuntu 24.04 LTS. Le fichier déclare : `package_update: true`, `package_upgrade: true` ; `packages` :
+`nginx`, `certbot`, `rsync`, `git`, `curl`, `jq`, `ffmpeg`, `ufw`, `unattended-upgrades`, `gettext-base`
+(`envsubst`), `ca-certificates`, `nodejs` ; le dépôt apt NodeSource déclaré par `apt.sources` (URL
+`https://deb.nodesource.com/node_<major>.x`, suite `nodistro`, composant `main`, clé
+`https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key`) pour la majeure de Node que
+`.github/workflows/ci.yml` utilise (20 aujourd'hui) — jamais de `curl | bash` ; `ssh_pwauth: false` ;
+`timezone: Etc/UTC` ; `runcmd` : ufw `default deny incoming`, `default allow outgoing`, `allow 22/tcp`,
+`allow 80/tcp`, `allow 443/tcp`, `--force enable` ; swap de 2 Gio sur le modèle de
+`deploy/ci-runner/cloud-init.yaml` ; `systemctl enable --now nginx`. Aucune autre ligne.
+
+## Critères d'acceptation
+- [ ] Le fichier commence par `#cloud-config` ; sa structure est vérifiée au regex par le test, comme les tests
+      de workflow : aucun parseur YAML n'entre dans `package.json`.
+- [ ] Les paquets listés ci-dessus sont tous présents ; `nodejs` vient du dépôt NodeSource dont la majeure est
+      lue dans `ci.yml` par le test.
+- [ ] Les règles ufw sont exactement 22, 80, 443 en TCP, rien d'autre.
+- [ ] `ssh_pwauth: false` ; aucune clé privée (`BEGIN OPENSSH PRIVATE KEY`), aucun mot de passe, aucun
+      `dropcliffs`, aucune IP dans le fichier.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/server-cloud-init.test.ts` — les quatre critères ci-dessus, en texte.
+- intégration : aucune en CI ; la preuve réelle est 2.6 (`cloud-init status --wait` rend `done`).
+
+## Tier de risque
+tier/3 — `deploy/`.
+
+## Notes d'implémentation
+- Reprendre la forme de `deploy/ci-runner/cloud-init.yaml` (`package_update`, `ssh_pwauth`, `runcmd` ufw,
+  swapfile) pour que les deux se lisent pareil.
+- Hetzner injecte la clé SSH choisie à la création dans `/root/.ssh/authorized_keys` : ne rien déclarer sous
+  `users:`.
+```
+
+### TRA-? (2.2) — Écrire les templates nginx `deploy/nginx/odyssey-bootstrap.conf.tmpl` et `odyssey.conf.tmpl`
+
+```markdown
+## Contexte
+La route `/api/odyssey/` appartient aujourd'hui au dépôt dropcliffs. Sur le nouveau serveur, le site nginx vient
+de notre dépôt, rendu par `envsubst` depuis deux templates : un site HTTP minimal pour obtenir le premier
+certificat, puis le site complet. Ce ticket n'écrit que les templates et leur test ; 2.3 les rend et les pose.
+Plan : docs/plans/sortie-dropcliff.md#partie-2 (décisions D2, D3).
+
+## Portée
+Fichiers à créer :
+- `deploy/nginx/odyssey-bootstrap.conf.tmpl`
+- `deploy/nginx/odyssey.conf.tmpl`
+- `test/nginx-template.test.ts`
+Hors-scope explicite :
+- `deploy/provision-server.sh` (2.3), `deploy/deploy-server.sh`.
+- En-têtes de cache, compression, HTTP/3, limitation de débit : parité avec les défauts nginx, rien de plus.
+
+## Contrat
+Trois variables, et seulement trois, sous la forme `${ODYSSEY_DOMAIN}`, `${ODYSSEY_WEB_ROOT}`,
+`${ODYSSEY_API_PORT}` (rendu par `envsubst '${ODYSSEY_DOMAIN} ${ODYSSEY_WEB_ROOT} ${ODYSSEY_API_PORT}'`, pour
+laisser `$host` et `$request_uri` à nginx).
+Bootstrap : un `server` sur 80, `server_name ${ODYSSEY_DOMAIN}`, `location ^~ /.well-known/acme-challenge/`
+servi depuis `root /var/www/letsencrypt`, tout le reste `return 404`.
+Final : `server` 80 avec la même `location` ACME et `return 301 https://$host$request_uri` ; `server` 443
+`ssl` + `http2`, `ssl_certificate /etc/letsencrypt/live/${ODYSSEY_DOMAIN}/fullchain.pem`, `ssl_certificate_key
+.../privkey.pem`, `ssl_protocols TLSv1.2 TLSv1.3`, `server_tokens off` ; `location = /` → `return 302
+/labs/odyssey/` ; `location /labs/odyssey/` → `alias ${ODYSSEY_WEB_ROOT}/` et `index index.html` ;
+`location /api/odyssey/` → `proxy_pass http://127.0.0.1:${ODYSSEY_API_PORT}/` (barre finale : le préfixe est
+retiré, comme aujourd'hui), `proxy_http_version 1.1`, en-têtes `Host`, `X-Real-IP`, `X-Forwarded-For`,
+`X-Forwarded-Proto`, `proxy_read_timeout 180s` (`POST /materialize` attend Gemini), `proxy_buffering off`
+(`/stream/` sert des réponses partielles), `client_max_body_size 1m`.
+
+## Critères d'acceptation
+- [ ] Les seules occurrences de `${` dans les deux templates sont les trois variables du contrat.
+- [ ] Après substitution des trois variables (faite par le test en JavaScript), il ne reste aucun `${`.
+- [ ] `proxy_pass` finit par `/` ; `alias` finit par `/` ; `location /api/odyssey/` et `location /labs/odyssey/`
+      sont présents dans le site final, absents du bootstrap.
+- [ ] Le site final redirige 80 → 443 et `/` → `/labs/odyssey/` ; `ssl_protocols` n'autorise que TLS 1.2 et 1.3.
+- [ ] Aucun `dropcliffs`, aucune IP, aucun port autre que 80, 443 et `${ODYSSEY_API_PORT}`.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/nginx-template.test.ts` — les cinq critères, en texte.
+- intégration : aucune en CI (`nginx -t` est fait par 2.3 sur le serveur).
+
+## Tier de risque
+tier/3 — `deploy/`.
+
+## Notes d'implémentation
+- Ne pas utiliser `try_files` avec `alias` (piège nginx connu) : `index` suffit, la page n'a que `index.html`,
+  `styles.css`, `data.json` et `.deployed-sha`.
+- Le port 18792 n'est pas écrit dans le template : 2.3 le passe en `ODYSSEY_API_PORT`, aligné sur
+  `bootstrap-env.sh:47` et `deploy-server.sh:216`.
+```
+
+### TRA-? (2.3) — Écrire `deploy/provision-server.sh` et `deploy/server/authorized_keys`
+
+```markdown
+## Contexte
+Entre le cloud-init (2.1) et `deploy-server.sh` (unité, code), il manque la couche service : dossiers d'état,
+clés SSH autorisées, nginx, certificat Let's Encrypt. Ce script la pose, est rejouable sans effet, et s'exécute
+depuis un poste qui a la clé du serveur. Avant la bascule, on le lance avec
+`ODYSSEY_TARGET_FILE=deploy/target.next.env` : il ne vise jamais la prod courante par accident. Plan :
+docs/plans/sortie-dropcliff.md#partie-2 (décisions D3, D4).
+
+## Portée
+Fichiers à créer :
+- `deploy/provision-server.sh`
+- `deploy/server/authorized_keys` — vide hormis un commentaire d'en-tête (Raphael y ajoute sa clé en 2.6)
+- `test/provision-server.test.ts`
+Hors-scope explicite :
+- `deploy/deploy-server.sh`, `deploy/bootstrap-env.sh` (2.4), les templates (2.2), `cloud-init.yaml` (2.1).
+- Sauvegardes, supervision, durcissement.
+
+## Contrat
+    bash deploy/provision-server.sh [--tls-staging]
+    # env: ODYSSEY_TARGET_FILE (default deploy/target.env), SERVER (override), TLS_EMAIL (first certificate only)
+    # exit 2 before any ssh when: a target key is missing; TLS_EMAIL is missing and no certificate exists yet;
+    #   no key of deploy/server/authorized_keys appears in `ssh-add -L` (lock-out guard)
+Charge la cible par `deploy/target.sh` (1.1) ; `ODYSSEY_DOMAIN` = `PUBLIC_ORIGIN` sans `https://` ;
+`ODYSSEY_API_PORT=18792`. Partie distante (heredoc quoté, valeurs passées en variables d'environnement sur la
+commande `ssh`, aucune n'est secrète), dans cet ordre : `cloud-init status --wait` si la commande existe ;
+`install -d -m 0755 /opt/odyssey-music "$WEB_ROOT" /var/www/letsencrypt` et `install -d -m 0700
+/var/lib/track1-mobile` ; écriture de `/root/.ssh/authorized_keys` (mode 600) depuis le fichier committé ;
+rendu du template bootstrap vers `/etc/nginx/sites-available/odyssey`, lien dans `sites-enabled`, suppression du
+lien `default`, `nginx -t` puis `systemctl reload nginx` ; si
+`/etc/letsencrypt/live/$ODYSSEY_DOMAIN/fullchain.pem` manque : `certbot certonly --webroot -w
+/var/www/letsencrypt -d "$ODYSSEY_DOMAIN" -m "$TLS_EMAIL" --agree-tos --non-interactive --deploy-hook
+"systemctl reload nginx"` (+ `--staging` avec `--tls-staging`) ; rendu du template final, `nginx -t`,
+`systemctl reload nginx`, `systemctl enable nginx`. Si un `nginx -t` échoue, le fichier de site précédent est
+restauré et le script sort en erreur. Fumée locale : `curl -sS -o /dev/null -w '%{http_code}'
+"https://$ODYSSEY_DOMAIN/"` doit rendre `302`.
+
+## Critères d'acceptation
+- [ ] Sans clé commune entre `deploy/server/authorized_keys` et `ssh-add -L`, le script sort en 2 avant tout
+      `ssh`, avec un message qui dit pourquoi.
+- [ ] Le bloc distant, extrait du script par le test et exécuté par `bash` avec de faux `nginx`, `certbot`,
+      `systemctl`, `cloud-init` et un préfixe de système de fichiers injecté, produit : les quatre dossiers aux
+      bons modes, `authorized_keys` en 600 au contenu du fichier committé, le site bootstrap rendu avant l'appel
+      `certbot certonly --webroot`, le site final rendu après, `nginx -t` avant chaque `reload`.
+- [ ] Rejoué avec un certificat déjà présent, le bloc n'appelle pas `certbot`.
+- [ ] `--tls-staging` ajoute `--staging` à `certbot` et rien d'autre.
+- [ ] Un `nginx -t` en échec restaure le site précédent et fait sortir en erreur ; aucun `reload` n'est appelé.
+- [ ] Le script ne contient aucun `certbot --nginx`, aucun `dropcliffs`, aucune IP.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/provision-server.test.ts` — garde anti-verrouillage (faux `ssh-add`), exécution du bloc
+  distant avec faux binaires et préfixe injecté (modèle : `PROC_ROOT`/`UNIT_FILE` dans
+  `test/scoped-slugs-deploy-flag.test.ts`), idempotence, `--tls-staging`, échec de `nginx -t`.
+- intégration : 2.6 sur le vrai serveur.
+
+## Tier de risque
+tier/3 — `deploy/`. Diff ≤ 200 lignes : si nécessaire, livrer le garde local et le bloc distant en deux PR
+empilées (garde d'abord), chacune avec ses tests.
+
+## Notes d'implémentation
+- Points d'injection pour les tests, comme `deploy-server.sh:183-184` : un préfixe de chemin (`FS_ROOT`) et le
+  `PATH` pour les faux binaires ; aucun autre code de test dans le script.
+- `envsubst` vient de `gettext-base` (cloud-init 2.1). Appeler avec la liste explicite des trois variables.
+- `--deploy-hook` est mémorisé dans la configuration de renouvellement : le `certbot.timer` du paquet recharge
+  nginx tout seul ensuite.
+```
+
+### TRA-? (2.4) — Rendre `deploy/bootstrap-env.sh` non destructif et complet
+
+```markdown
+## Contexte
+`deploy/bootstrap-env.sh` écrit `/etc/odyssey-music.env` en entier (l.41-47) avec trois clés et trois
+constantes : rejoué sur la prod, il effacerait `MOBILE_*`, `APNS_*`, `EXPO_ACCESS_TOKEN` documentés dans
+`docs/track1-builds.md:215-250`. Il passe aussi les secrets sur la ligne de commande distante (l.34), visibles
+dans `ps`. Sur un serveur vierge, c'est pourtant le seul chemin pour créer le fichier sans copier l'ancien
+(D5, repli). Ce ticket le rend sûr et complet. Plan : docs/plans/sortie-dropcliff.md#partie-2 (risque R9).
+
+## Portée
+Fichiers à modifier :
+- `deploy/bootstrap-env.sh` — tout le script hors l'en-tête
+Fichiers à créer :
+- `test/bootstrap-env.test.ts`
+Hors-scope explicite :
+- `deploy/deploy-server.sh` (ses contrôles APNs l.106-118 restent la vérification de cohérence).
+- Le transfert du fichier `.p8` : documenté dans `docs/server.md` (2.5) comme une commande `scp` manuelle.
+- `test/scoped-slugs-deploy-flag.test.ts` : doit passer sans modification.
+
+## Contrat
+    bash deploy/bootstrap-env.sh [--force]
+    # env: ODYSSEY_TARGET_FILE, SERVER (as in 1.1); reads $REPO_ROOT/.env
+    # exit 2 when GEMINI_API_KEY, TAVILY_API_KEY or FIRECRAWL_API_KEY is missing from .env
+    # exit 3 when the remote file exists and --force is absent
+Contenu généré, dans cet ordre : les trois clés requises ; les constantes
+`ODYSSEY_CACHE_DIR=/opt/odyssey-music/cache`, `STREAM_CACHE_DIR=/opt/odyssey-music/stream-cache`, `PORT=18792` ;
+puis, seulement si elles sont présentes et non vides dans `.env`, les variables de la liste blanche :
+`MOBILE_PUSH_ENABLED`, `MOBILE_APNS_PUSH_ENABLED`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY_PATH`,
+`APNS_TOPIC_PREVIEW`, `APNS_TOPIC_PRODUCTION`, `EXPO_ACCESS_TOKEN`, `ODYSSEY_ON_DEMAND_IMAGES`,
+`ODYSSEY_PREVIEWS`, `MB_USER_AGENT`. Rien d'autre. Le contenu est transmis sur l'entrée standard d'une seule
+commande `ssh "$SERVER" 'umask 077; cat > /etc/odyssey-music.env.tmp && mv -f /etc/odyssey-music.env.tmp
+/etc/odyssey-music.env'` ; aucune valeur sur la ligne de commande, aucune sur la sortie standard. Redémarrage du
+service seulement s'il est actif (comportement actuel l.52-54).
+
+## Critères d'acceptation
+- [ ] Sans `--force`, un fichier distant existant (le faux `ssh` répond au `test -s`) arrête le script en 3
+      avant toute écriture.
+- [ ] Avec `--force`, ou sans fichier distant, le faux `ssh` reçoit sur son entrée standard exactement les
+      lignes attendues : trois clés, trois constantes, puis les variables de la liste blanche présentes dans le
+      `.env` du test, dans cet ordre, et aucune variable hors liste même si `.env` en contient.
+- [ ] Les arguments du faux `ssh` ne contiennent aucune valeur de `.env`.
+- [ ] Le fichier distant est créé en 600 par `umask 077` puis renommé atomiquement.
+- [ ] Le service n'est redémarré que si `systemctl is-active` répond vrai.
+- [ ] `test/scoped-slugs-deploy-flag.test.ts` passe sans modification.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/bootstrap-env.test.ts` — les cinq premiers critères, avec un faux `ssh` qui enregistre ses
+  arguments et son entrée standard (modèle : `test/pull-cache-script.test.ts`).
+- intégration : aucune.
+
+## Tier de risque
+tier/3 — `deploy/`, secrets.
+
+## Notes d'implémentation
+- La liste blanche est une constante du script, commentée : elle reflète les clés que `src/env.ts`,
+  `src/config.ts`, `src/server.ts:196` et `src/flags.ts` lisent. Ne pas lire `.env` par `source` : parser
+  `KEY=value` avec la même règle que 1.1.
+- La vérification de cohérence APNs reste dans `deploy-server.sh` : ne pas la dupliquer ici.
+```
+
+### TRA-? (2.5) — Écrire le runbook `docs/server.md`
+
+```markdown
+## Contexte
+Il n'existe aucun runbook du serveur : l'exploitation est dispersée entre `docs/track1-builds.md`,
+`docs/track1-api.md` et les commentaires des scripts. Un serveur à nous exige qu'on puisse le reconstruire et
+le dépanner sans mémoire orale. Plan : docs/plans/sortie-dropcliff.md#partie-2 (critère de sortie
+« reconstruction »).
+
+## Portée
+Fichiers à créer :
+- `docs/server.md`
+- `test/docs-server-runbook.test.ts`
+Fichiers à modifier :
+- `docs/track1-builds.md` — un lien vers `docs/server.md` en tête de la section « Rappels et transport
+  historique »
+Hors-scope explicite :
+- Réécrire `docs/track1-builds.md` ou `docs/track1-api.md`.
+- Toute procédure sur le dépôt dropcliffs.
+
+## Contrat
+Sections, dans cet ordre : topologie (domaine, nginx et ses deux `location`, service `odyssey-server`,
+port 18792, chemins des trois états, pont yt-dlp) ; créer un serveur (Hetzner, type, image, cloud-init de
+`deploy/server/cloud-init.yaml`, clé via la console, sauvegardes) ; fichiers cible (`deploy/target.env`,
+`ODYSSEY_TARGET_FILE`, `target.next.env`, `target.legacy.env`) ; provisionner (`provision-server.sh`,
+`TLS_EMAIL`, `--tls-staging`, `deploy/server/authorized_keys`) ; amorcer les secrets (`bootstrap-env.sh`, `scp`
+du `.p8`, ou `migrate-state.sh` depuis un serveur existant) ; déployer (`deploy-server.sh`,
+`scripts/deploy-web.sh`, fumées) ; états et sauvegardes (ce qui est régénérable, ce qui ne l'est pas, Hetzner
+backups, `/opt/odyssey-music-backups`) ; migrer d'un serveur à l'autre (ordre des parties 2 à 5 de ce plan) ;
+rotation des clés (fichier committé, secret `DEPLOY_SSH_KEY`) ; diagnostic (`journalctl -u odyssey-server`,
+`nginx -t`, `certbot renew --dry-run`, `/health`, `/version`) ; retour arrière (snapshot Hetzner,
+re-déploiement d'un SHA).
+
+## Critères d'acceptation
+- [ ] Toutes les sections du contrat sont présentes, dans l'ordre.
+- [ ] Chaque chemin `deploy/*.sh`, `deploy/server/*`, `deploy/nginx/*`, `scripts/*.sh` cité existe dans le
+      dépôt (test).
+- [ ] Aucun hôte, domaine ni IP de prod n'est écrit : le doc renvoie à `deploy/target.env`.
+- [ ] `docs/track1-builds.md` pointe vers le runbook.
+
+## Tests attendus
+- unitaire : `test/docs-server-runbook.test.ts` — existence des chemins cités, ordre des titres, absence de
+  littéraux.
+- intégration : aucune.
+
+## Tier de risque
+tier/1 — documentation (le test est un ajout de test).
+
+## Notes d'implémentation
+- Écrire après 2.3, 2.4 et 3.3 pour citer les vraies options. Français ; identifiants en anglais.
+```
+
+### TRA-? (2.6) — Action de Raphael : acheter le domaine, créer le serveur, poser le DNS, provisionner
+
+```markdown
+## Contexte
+Première action qui crée quelque chose hors du dépôt. Elle suit D-R1 et D-R2, et consomme 2.1 et 2.3. Elle ne
+touche pas à la prod actuelle. Plan : docs/plans/sortie-dropcliff.md#partie-2.
+**Action de Raphael** : exige son compte registrar, son compte Hetzner et un poste avec `ssh-agent`.
+
+## Portée
+Fichiers à créer (PR de quelques lignes, ouverte par Raphael, tier/3 par le chemin) :
+- `deploy/target.next.env` — `ODYSSEY_SSH_TARGET=root@<IP>`, `ODYSSEY_PUBLIC_ORIGIN=https://<domaine>`,
+  `ODYSSEY_WEB_ROOT=/var/www/odyssey/labs/odyssey`
+- `deploy/server/authorized_keys` — sa clé publique, commentaire = son nom
+Hors-scope explicite :
+- `deploy/target.env` (bascule 4.1).
+
+## Contrat
+1. Registrar : acheter le domaine, activer DNSSEC, 2FA, renouvellement automatique.
+2. Hetzner Cloud : nouveau projet (distinct des runners), serveur du type décidé en D-R2, Ubuntu 24.04, « user
+   data » = contenu de `deploy/server/cloud-init.yaml` sur `main`, clé SSH = la sienne, sauvegardes activées.
+   Noter l'IPv4 (et l'IPv6).
+3. DNS : enregistrement A (et AAAA) de l'apex vers le serveur, TTL 300 s. Attendre `dig +short <domaine>`.
+4. PR avec les deux fichiers ci-dessus ; merge.
+5. Depuis `main` à jour : `ssh root@<IP> cloud-init status` rend `done` ; puis
+   `ODYSSEY_TARGET_FILE=deploy/target.next.env TLS_EMAIL=<email> bash deploy/provision-server.sh --tls-staging`,
+   puis la même commande sans `--tls-staging`.
+
+## Critères d'acceptation
+- [ ] `curl -sS -o /dev/null -w '%{http_code}' https://<domaine>/` rend `302` ; `curl -sSI https://<domaine>/`
+      montre un certificat Let's Encrypt (pas « staging »).
+- [ ] `ssh root@<IP> 'certbot renew --dry-run'` passe.
+- [ ] `ssh root@<IP> 'ufw status'` liste 22, 80, 443 uniquement ; `node --version` rend la majeure de `ci.yml`.
+- [ ] `ssh root@<IP> 'ls -ld /opt/odyssey-music /var/www/odyssey/labs/odyssey /var/lib/track1-mobile'` montre
+      les trois dossiers, le dernier en 0700.
+- [ ] Rejouer `provision-server.sh` ne change rien et sort en 0.
+- [ ] Le ticket Linear note : registrar, domaine, type de serveur, région, IP, date ; aucun secret.
+
+## Tests attendus
+- aucun en CI ; preuves ci-dessus collées dans le ticket (sorties des commandes).
+
+## Tier de risque
+tier/3 — action sur une infrastructure de prod ; la PR touche `deploy/`.
+
+## Notes d'implémentation
+- Un échec de `certbot` avec `--tls-staging` ne consomme pas le quota Let's Encrypt (R4) : répéter jusqu'au
+  `302`, puis seulement passer en production.
+- Si la console Hetzner ne propose pas Ubuntu 24.04, prendre la LTS la plus proche et le noter dans le ticket.
+```
+
+### TRA-? (3.2) — Écrire `deploy/migrate-state.sh` : inventaire sans secret
+
+```markdown
+## Contexte
+Personne ne sait exactement ce que contient `/etc/odyssey-music.env` sur l'ancien serveur, ce qui écoute sur
+le port 18889 (pont yt-dlp), ni la taille de `/var/lib/track1-mobile`. Avant de copier, il faut voir. Ce ticket
+écrit le squelette de `migrate-state.sh` et son mode par défaut : un inventaire de la source qui n'imprime
+jamais une valeur de secret. Le mode `--apply` arrive en 3.3. Plan : docs/plans/sortie-dropcliff.md#partie-3
+(décision D5).
+
+## Portée
+Fichiers à créer :
+- `deploy/migrate-state.sh`
+- `test/migrate-state.test.ts`
+Hors-scope explicite :
+- La copie (`--apply`, ticket 3.3) : l'option est refusée avec le code 2 et le message « not implemented ».
+- Le cache de nœuds (D6), `deploy/deploy-server.sh`, nginx.
+
+## Contrat
+    bash deploy/migrate-state.sh            # inventory of the source, nothing is written anywhere
+    # env: SOURCE_TARGET_FILE (default deploy/target.env), DEST_TARGET_FILE (default deploy/target.next.env)
+    # hosts come from deploy_target_value FILE ODYSSEY_SSH_TARGET (1.1); SOURCE_SERVER / DEST_SERVER override them
+    # exit 2 when the source file is unreadable; the destination file is optional in this mode
+Inventaire, sur la source, en une seule session `ssh` et avec `set +x` : noms de clés du fichier env (`cut -d=
+-f1 /etc/odyssey-music.env | sort`), valeur de `APNS_PRIVATE_KEY_PATH` seule (un chemin) avec existence et taille
+du fichier ; `ls -la /var/lib/track1-mobile` et `du -sh` ; `systemctl list-units --type=service --state=running
+--no-legend` ; `ss -ltnp` ; `ls /etc/nginx/sites-enabled/` ; `grep -c . /root/.ssh/authorized_keys` ; `node
+--version`, `yt-dlp --version`, `ffmpeg -version | head -1` ; `df -h /opt /var/lib`. En local : `ssh-add -L`
+(clés publiques de l'agent, pour copier la clé CI en 3.5) et, si le fichier destination existe, `ssh DEST true`
+(joignabilité). Sortie en texte lisible, sections titrées.
+
+## Critères d'acceptation
+- [ ] Avec un faux `ssh` qui répond depuis un dossier de fixtures (un fichier env de six lignes, un dossier
+      d'état de trois fichiers), la sortie contient les six noms de clés et aucune des six valeurs.
+- [ ] La sortie contient la valeur de `APNS_PRIVATE_KEY_PATH` et la ligne de taille du fichier, et rien du
+      contenu du fichier.
+- [ ] Sans fichier destination, le script sort en 0 et n'appelle `ssh` que vers la source ; avec un fichier
+      destination, il appelle `ssh DEST true` et rapporte le résultat.
+- [ ] `--apply` sort en 2 avec « not implemented » ; tout autre argument sort en 2 avec l'usage.
+- [ ] Le script contient `set +x` et aucune commande `cat`, `echo` ou `printf` dont l'argument est le fichier
+      env (assertion texte).
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/migrate-state.test.ts` — les cinq critères, faux `ssh` qui exécute la commande reçue dans un
+  dossier de fixtures après réécriture des chemins absolus (`/etc`, `/var/lib`, `/root`) vers ce dossier.
+- intégration : 3.5, sur les vrais serveurs.
+
+## Tier de risque
+tier/3 — `deploy/`, lit un fichier de secrets.
+
+## Notes d'implémentation
+- Reprendre le style de `deploy/pull-cache.sh` (usage, codes de sortie, un seul argument accepté).
+- Le point d'injection pour les tests est le `PATH` (faux `ssh`) et un `FS_ROOT` facultatif que le bloc distant
+  préfixe à ses chemins, comme en 2.3.
+```
+
+### TRA-? (3.3) — Ajouter `--apply` à `deploy/migrate-state.sh` : copie des trois états
+
+```markdown
+## Contexte
+Les trois états de la prod (fichier env, clé `.p8` qu'il nomme, `/var/lib/track1-mobile`) doivent passer de
+l'ancien serveur au nouveau sans transiter par un humain ni par un journal. Ce ticket ajoute le mode `--apply`
+au script de 3.2. Le cache de nœuds ne passe pas par là (D6). Plan : docs/plans/sortie-dropcliff.md#partie-3
+(décision D5, risque R2).
+
+## Portée
+Fichiers à modifier :
+- `deploy/migrate-state.sh` — mode `--apply`, option `--force`
+- `test/migrate-state.test.ts` — nouveaux cas
+Hors-scope explicite :
+- Le cache de nœuds ; `deploy-server.sh` ; la mise en service (3.6).
+
+## Contrat
+    bash deploy/migrate-state.sh --apply [--force]
+    # exit 2 before anything when: the destination file is missing; SOURCE and DEST name the same host
+    # exit 3 when the destination already has /etc/odyssey-music.env and --force is absent
+Ordre, `set +x` imposé, aucune valeur dans une variable du shell : `ssh DEST 'systemctl stop
+odyssey-server.service 2>/dev/null || true'` ; env : `ssh SOURCE 'cat /etc/odyssey-music.env' | ssh DEST 'umask
+077; cat > /etc/odyssey-music.env.tmp && mv -f /etc/odyssey-music.env.tmp /etc/odyssey-music.env'` ; `.p8` :
+chemin lu par `ssh SOURCE "sed -n 's/^APNS_PRIVATE_KEY_PATH=//p' /etc/odyssey-music.env"`, puis, s'il est non
+vide, `ssh SOURCE cat <chemin> | ssh DEST 'umask 077; mkdir -p <dossier>; cat > <chemin>'` ; état : `rsync -az
+--delete SOURCE:/var/lib/track1-mobile/ "$TMP/"` puis `rsync -az --delete "$TMP/" DEST:/var/lib/track1-mobile/`,
+`TMP` créé par `mktemp -d` en 0700 et supprimé par un `trap` ; `ssh DEST 'chmod 700 /var/lib/track1-mobile;
+chown -R root:root /var/lib/track1-mobile'` ; `ssh DEST 'systemctl start odyssey-server.service 2>/dev/null ||
+true'` (l'unité n'existe pas encore au premier passage). Vérification finale, imprimée : nombre de lignes
+`KEY=` du fichier env identique des deux côtés, `sha256sum` du `.p8` identique, liste des fichiers de l'état
+identique. Un écart fait sortir en 4.
+
+## Critères d'acceptation
+- [ ] Avec les fixtures de 3.2 et un faux `ssh` qui écrit dans un dossier destination, le fichier env de
+      destination est identique à la source, en 600 ; le `.p8` est copié au même chemin, en 600 ; les trois
+      fichiers d'état sont présents.
+- [ ] Même hôte source et destination → sortie 2 sans aucun appel `ssh`.
+- [ ] Fichier env déjà présent côté destination → sortie 3 avant toute écriture ; avec `--force`, la copie a
+      lieu.
+- [ ] La sortie standard et la sortie d'erreur ne contiennent aucune des valeurs des fixtures (secrets et
+      contenu du `.p8`).
+- [ ] Le dossier temporaire n'existe plus à la fin, même quand une étape échoue.
+- [ ] Une étape de copie en échec arrête le script avant `systemctl start` ; une vérification finale en écart
+      sort en 4.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/migrate-state.test.ts` — les six critères ; faux `ssh` et faux `rsync` (qui délègue au vrai
+  `rsync` local, comme `test/pull-cache-script.test.ts`).
+- intégration : 3.5.
+
+## Tier de risque
+tier/3 — `deploy/`, copie de secrets. Diff ≤ 200 lignes.
+
+## Notes d'implémentation
+- Deux `ssh` reliés par un tube : jamais `$(ssh … cat …)` dans une variable, pour que `set -x` accidentel ou un
+  `ps` ne montre rien.
+- Si `APNS_PRIVATE_KEY_PATH` est vide, le dire dans la sortie et continuer.
+```
+
+### TRA-? (3.4) — Écrire `.github/workflows/migrate-state.yml`
+
+```markdown
+## Contexte
+Tant que le Mac de Raphael n'a pas la clé de l'ancien serveur, seul le secret `DEPLOY_SSH_KEY` l'atteint. Ce
+workflow manuel exécute `migrate-state.sh` depuis la CI : inventaire toujours, copie seulement sur un booléen.
+Plan : docs/plans/sortie-dropcliff.md#partie-3 (décisions D4, D5).
+**Conditionnel** : supprimé si D-R4 donne à Raphael une clé sur l'ancien serveur.
+
+## Portée
+Fichiers à créer :
+- `.github/workflows/migrate-state.yml`
+- `test/migrate-state-workflow.test.ts`
+Hors-scope explicite :
+- `deploy/migrate-state.sh` (3.2, 3.3) ; les autres workflows.
+
+## Contrat
+`on: workflow_dispatch` avec deux inputs booléens, `apply` et `force`, défaut `false` ; `runs-on:
+ubuntu-latest` (D-R5 = a ; sinon `[self-hosted, linux]`) ; `timeout-minutes: 30` ; `concurrency: deploy-prod`
+sans annulation ; `permissions: contents: read`. Étapes : checkout ; une étape `Read deployment targets` qui
+lit `deploy/target.env` et `deploy/target.next.env` avec la règle de 1.1 et pose `SOURCE_SSH_HOST`,
+`DEST_SSH_HOST` dans `$GITHUB_ENV` ; l'étape SSH de `deploy.yml` reprise mot pour mot, où `ssh-keyscan -H` reçoit
+les deux hôtes ; `bash deploy/migrate-state.sh` (inventaire, toujours) avec sortie dans un fichier publié en
+artefact ; `if: inputs.apply` → `bash deploy/migrate-state.sh --apply` plus `--force` si `inputs.force`, les
+deux booléens traduits en arguments par un `if` shell sur des variables d'environnement, jamais par
+interpolation dans le corps `run:` ; arrêt de l'agent SSH inconditionnel.
+
+## Critères d'acceptation
+- [ ] Les inputs sont deux booléens et rien d'autre ; aucun `${{ inputs.* }}` dans un corps `run:` ; aucune
+      valeur `SERVER*` ou `*_TARGET_FILE` dérivée d'un input (mêmes assertions que
+      `sync-genre-cache-workflow.test.ts`).
+- [ ] L'étape SSH est identique mot pour mot à celle de `deploy.yml`, hors la ligne `ssh-keyscan`.
+- [ ] L'inventaire tourne et est publié en artefact même si la copie échoue ; la copie est conditionnée par
+      `inputs.apply` seul.
+- [ ] `concurrency: deploy-prod`, `timeout-minutes: 30`, `permissions` en lecture seule.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/migrate-state-workflow.test.ts`, en texte, sur le modèle de `pull-cache-workflow.test.ts`.
+- intégration : 3.5.
+
+## Tier de risque
+tier/3 — `.github/`, secrets.
+
+## Notes d'implémentation
+- Un nouveau fichier de workflow est actif dès qu'il est sur `main` ; rien à ajouter à `enable-workflows.yml`.
+- `test/native-ci-triggers.test.ts` lit tous les workflows : vérifier qu'il n'impose pas de contrainte au
+  nouveau fichier (déclencheur manuel seulement).
+```
+
+### TRA-? (3.5) — Action de Raphael : autoriser la clé CI sur le nouveau serveur, lire l'inventaire, copier les états
+
+```markdown
+## Contexte
+La CI doit atteindre les deux serveurs pour copier les états (D4). Raphael lit la clé publique CI dans
+l'inventaire, l'autorise sur le nouveau serveur par le fichier committé, puis lance la copie. C'est le moment
+où l'on apprend ce que l'ancien serveur contient vraiment. Plan : docs/plans/sortie-dropcliff.md#partie-3.
+**Action de Raphael** : exige un poste avec `ssh-agent` (clé du nouveau serveur) et les droits GitHub pour
+lancer un `workflow_dispatch`.
+
+## Portée
+Fichiers à modifier (PR de deux lignes ouverte par Raphael) :
+- `deploy/server/authorized_keys` — la clé publique CI, commentaire `odyssey-ci-deploy (legacy, rotate at
+  cutover)`
+Hors-scope explicite :
+- Tout fichier de `cache/` (TRA-816 s'en charge).
+
+## Contrat
+1. Lancer `migrate-state` sans `apply`. Dans l'artefact : copier la ligne `ssh-add -L` (clé publique CI) ;
+   relever la liste des clés env, ce qui écoute sur 18889 (`ss -ltnp`) et l'unité qui le fournit, la taille de
+   `/var/lib/track1-mobile`.
+2. PR : ajouter la clé CI à `deploy/server/authorized_keys` ; merge ; `ODYSSEY_TARGET_FILE=deploy/target.next.env
+   bash deploy/provision-server.sh` (rejoue, applique les clés).
+3. Lancer `migrate-state` avec `apply`.
+4. Vérifier depuis le Mac : `ssh root@<nouveau> 'grep -c "^[A-Z_]*=" /etc/odyssey-music.env; ls -la
+   /var/lib/track1-mobile; stat -c %a /etc/odyssey-music.env'`.
+
+## Critères d'acceptation
+- [ ] Le ticket Linear contient la liste des noms de clés de l'ancien fichier env (jamais les valeurs), ce qui
+      écoute sur 18889 et son unité, la taille de l'état : c'est la réponse à D-R6.
+- [ ] Le nombre de clés env sur le nouveau serveur égale celui de l'inventaire ; le fichier est en 600.
+- [ ] `/var/lib/track1-mobile` sur le nouveau serveur liste les mêmes fichiers que l'inventaire, en 0700.
+- [ ] Le `.p8` existe au chemin nommé par `APNS_PRIVATE_KEY_PATH`, en 600.
+- [ ] Le job `migrate-state` est vert et son journal ne montre aucune valeur de secret (relecture par Raphael).
+
+## Tests attendus
+- aucun en CI ; preuves ci-dessus dans le ticket.
+
+## Tier de risque
+tier/3 — action sur la prod, secrets.
+
+## Notes d'implémentation
+- Si D-R4 = Raphael (clé sur l'ancien serveur), remplacer les étapes 1 et 3 par `bash
+  deploy/migrate-state.sh` puis `--apply` depuis le Mac ; la PR de l'étape 2 devient inutile.
+- Si l'ancien serveur refuse les connexions depuis GitHub (ufw), le noter : D-R5 bascule sur (b) ou D-R4 sur
+  l'ami.
+```
+
+### TRA-? (3.6) — Action de Raphael : premier déploiement sur le nouveau serveur
+
+```markdown
+## Contexte
+Le nouveau serveur a ses états (3.5) et son nginx (2.6) ; il lui manque le code, l'unité systemd et le cache.
+`deploy-server.sh` fait tout cela et copie `cache/` quand `/opt/odyssey-music/cache/nodes` manque (l.81-82) :
+il faut donc que TRA-816 soit mergé et `main` à jour, pour que le nouveau serveur démarre avec tous les nœuds.
+Plan : docs/plans/sortie-dropcliff.md#partie-3 (décision D6).
+**Action de Raphael** : exige un poste avec `ssh-agent`, `main` à jour et propre (gardes l.34-43).
+
+## Portée
+Aucun fichier du dépôt. Hors-scope explicite : `deploy/target.env` (4.1).
+
+## Contrat
+1. `git checkout main && git pull` ; vérifier que la PR de TRA-816 est mergée.
+2. `ODYSSEY_TARGET_FILE=deploy/target.next.env bash deploy/deploy-server.sh`.
+3. `ODYSSEY_TARGET_FILE=deploy/target.next.env bash scripts/deploy-web.sh`.
+4. Fumées : `curl -fsS https://<nouveau>/api/odyssey/health`, `/api/odyssey/version`,
+   `/api/odyssey/mobile/v1/catalog`, `/labs/odyssey/` ; ouvrir la page dans un navigateur, chercher un artiste.
+
+## Critères d'acceptation
+- [ ] `/api/odyssey/health` rend `ok:true` ; `/api/odyssey/version` rend `git rev-parse HEAD` de `main`.
+- [ ] `/api/odyssey/mobile/v1/catalog` répond 200 ; `/labs/odyssey/` affiche la page et la recherche répond.
+- [ ] `curl -s https://<nouveau>/api/odyssey/data.json | jq '.nodes | length'` égale le nombre de fichiers de
+      `cache/nodes/` sur `main` (à un nœud près si une matérialisation a eu lieu entre-temps).
+- [ ] `ssh root@<nouveau> 'systemctl is-active odyssey-server.service; journalctl -u odyssey-server -n 30'` :
+      actif, aucune erreur APNs ni « registry unavailable ».
+- [ ] Le script a confirmé la route nginx (grep récursif de 1.1) et le `/health` local.
+
+## Tests attendus
+- aucun en CI ; sorties des fumées dans le ticket.
+
+## Tier de risque
+tier/3 — mise en service d'une prod.
+
+## Notes d'implémentation
+- `deploy-server.sh` l.87 rapatrie le cache serveur dans le dépôt local avec `--ignore-existing` : sur un
+  serveur neuf, rien ne revient ; vérifier `git status` propre après.
+- Le pont yt-dlp (18889) n'existe pas encore : `/stream/` répond une erreur, c'est attendu (D-R6).
+```
+
+### TRA-? (4.1) — Basculer `deploy/target.env` sur le nouveau serveur, garder l'ancien dans `deploy/target.legacy.env`
+
+```markdown
+## Contexte
+Le nouveau serveur sert tout (3.6). Ce ticket fait du nouveau serveur la cible par défaut du dépôt : trois
+lignes changent, et l'ancien serveur reste nommé dans un fichier distinct pour le dernier rapatriement (5.3).
+C'est la preuve de D1 : changer de serveur est une PR de trois lignes. Plan :
+docs/plans/sortie-dropcliff.md#partie-4.
+
+## Portée
+Fichiers à modifier :
+- `deploy/target.env` — les valeurs de `deploy/target.next.env`
+- `test/deploy-target.test.ts` — accepte un fichier `deploy/target.legacy.env` facultatif au même format et
+  vérifie qu'il nomme un hôte différent de `target.env`
+Fichiers à créer :
+- `deploy/target.legacy.env` — les anciennes valeurs (`root@46.101.167.241`, `https://dropcliffs.com`,
+  `/opt/dropcliffs/labs/odyssey`), commentaire d'en-tête : « ancien serveur, supprimé à la coupure (5.5) »
+Fichiers à supprimer :
+- `deploy/target.next.env`
+Hors-scope explicite :
+- Les workflows (4.4, 4.5), `src/config.ts` (4.2), les docs.
+
+## Contrat
+Après merge, `bash deploy/pull-cache.sh`, `bash deploy/deploy-server.sh`, `bash scripts/deploy-web.sh` et
+`bash deploy/sync-genre-cache.sh` visent le nouveau serveur sans argument ; `ODYSSEY_TARGET_FILE=deploy/target.legacy.env`
+vise l'ancien.
+
+## Critères d'acceptation
+- [ ] `deploy/target.env` nomme le nouveau serveur ; `deploy/target.legacy.env` nomme l'ancien ;
+      `deploy/target.next.env` n'existe plus ; `test/deploy-target.test.ts` vérifie les trois faits.
+- [ ] L'assertion d'absence de littéraux de `test/deploy-target.test.ts` tolère `deploy/target.legacy.env` et
+      rien d'autre.
+- [ ] Après merge, Raphael lance `bash deploy/deploy-server.sh` depuis `main` sans variable : la fumée finale du
+      script vise `https://<nouveau>/api/odyssey/health` et passe (lien du terminal dans la PR).
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/deploy-target.test.ts` adapté.
+- intégration : le déploiement manuel ci-dessus.
+
+## Tier de risque
+tier/3 — `deploy/` ; c'est la bascule de prod du dépôt. Relecture humaine du diff (trois lignes).
+
+## Notes d'implémentation
+- Ne pas merger avant que 3.6 ait prouvé le nouveau serveur ; ne pas merger en même temps que 4.5 (R10).
+```
+
+### TRA-? (4.2) — Pointer le user-agent MusicBrainz sur le nouveau domaine
+
+```markdown
+## Contexte
+`src/config.ts:41` déclare `odyssey-music/0.1 ( https://dropcliffs.com/labs/odyssey )` comme user-agent par
+défaut vers MusicBrainz, qui exige une URL de contact. Après 2.6, le domaine à nous existe. Ce ticket change la
+constante et son test. Plan : docs/plans/sortie-dropcliff.md#partie-4.
+
+## Portée
+Fichiers à modifier :
+- `src/config.ts` — l.41
+- `test/musicbrainz-user-agent.test.ts` — l.11
+Hors-scope explicite :
+- La variable `MB_USER_AGENT` (surcharge existante, inchangée) ; `src/musicbrainz.ts`, `src/similar-artists.ts`.
+
+## Contrat
+Valeur par défaut : `odyssey-music/0.1 ( https://<nouveau domaine>/labs/odyssey )`. Le format
+`<produit>/<version> ( <url> )` ne change pas.
+
+## Critères d'acceptation
+- [ ] Le défaut contient le nouveau domaine et plus `dropcliffs`.
+- [ ] `MB_USER_AGENT` vide ou blanc retombe toujours sur le défaut (test existant).
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/musicbrainz-user-agent.test.ts`.
+- intégration : aucune.
+
+## Tier de risque
+tier/2 — constante applicative.
+
+## Notes d'implémentation
+- Le domaine apparaît ici et dans `deploy/target.env` : accepté (D1), un user-agent n'est pas une adresse de
+  déploiement. Ne pas lire `deploy/` depuis `src/`.
+```
+
+### TRA-? (4.3) — Action de Raphael : `TRACK1_API_BASE_URL` sur le nouveau domaine, build TestFlight, vérification sur iPhone
+
+```markdown
+## Contexte
+L'app iOS lit l'URL de l'API dans la variable d'Environment GitHub `TRACK1_API_BASE_URL` au moment de
+l'archive (`ios/scripts/testflight.sh:63`) ; aucune ligne de code iOS ne change. Ce ticket produit la première
+build qui parle au nouveau serveur. Plan : docs/plans/sortie-dropcliff.md#partie-4.
+**Action de Raphael** : droits d'administration du dépôt GitHub et un iPhone avec TestFlight.
+
+## Portée
+Aucun fichier du dépôt. Hors-scope explicite : les identifiants de bundle (Partie 6).
+
+## Contrat
+1. GitHub → Settings → Environments → `testflight` → variable `TRACK1_API_BASE_URL` =
+   `https://<nouveau>/api/odyssey/mobile/v1`.
+2. Lancer `ios-testflight` (`workflow_dispatch`, depuis `main`).
+3. Installer la build depuis TestFlight ; ouvrir le catalogue, une fiche, un extrait, la recherche.
+
+## Critères d'acceptation
+- [ ] Le journal du job montre la vérification `plutil -extract Track1APIBaseURL` avec la nouvelle URL
+      (`testflight.sh:76-79`).
+- [ ] `ssh root@<nouveau> 'tail -n 200 /var/log/nginx/access.log | grep /api/odyssey/mobile/v1'` montre les
+      requêtes de l'iPhone pendant le test.
+- [ ] Catalogue, fiche, extrait et recherche fonctionnent sur l'iPhone ; le numéro de build est noté dans le
+      ticket.
+
+## Tests attendus
+- aucun en CI ; captures et numéro de build dans le ticket.
+
+## Tier de risque
+tier/3 — réglage de prod de l'app distribuée.
+
+## Notes d'implémentation
+- Le runner `ios` est unique : ne pas lancer deux `ios-testflight` à la fois.
+- Si D-R3 = a, cette build sera remplacée par celle de 6.3 ; la faire quand même, elle valide le serveur.
+```
+
+### TRA-? (4.4) — Ajouter l'input booléen `legacy` à `pull-cache.yml`
+
+```markdown
+## Contexte
+Après 4.1, `pull-cache.yml` vise le nouveau serveur. Le dernier rapatriement (5.3) doit lire l'ancien, nommé
+par `deploy/target.legacy.env`. Les tests interdisent toute valeur d'hôte dérivée d'un input texte ; un booléen
+qui choisit entre deux fichiers committés respecte la règle. Plan : docs/plans/sortie-dropcliff.md#partie-4.
+**Conditionnel** : supprimé si D-R4 donne à Raphael une clé sur l'ancien serveur (il lance alors
+`ODYSSEY_TARGET_FILE=deploy/target.legacy.env bash deploy/pull-cache.sh --apply` depuis son Mac).
+
+## Portée
+Fichiers à modifier :
+- `.github/workflows/pull-cache.yml` — input `legacy` (booléen, défaut `false`) ; l'étape `Read deployment
+  target` lit `deploy/target.legacy.env` quand `legacy` est vrai ; `ODYSSEY_TARGET_FILE` posé en conséquence
+  pour l'étape `bash deploy/pull-cache.sh`
+- `test/pull-cache-workflow.test.ts` — nouveaux cas
+- `test/sync-genre-cache-workflow.test.ts` — l'assertion d'identité de l'étape `Read deployment target` (1.2)
+  tolère la variante de `pull-cache.yml` ou se limite aux deux autres workflows (choisir et commenter)
+Hors-scope explicite :
+- `deploy/pull-cache.sh`, `scripts/ci/pull-cache-pr.sh`, `deploy.yml`, `sync-genre-cache.yml`.
+
+## Contrat
+`inputs.legacy` booléen ; `ODYSSEY_TARGET_FILE` vaut `deploy/target.legacy.env` ou `deploy/target.env`, choisi
+par un `if` shell sur une variable d'environnement, jamais par interpolation d'un input dans un `run:`. La PR
+créée par `scripts/ci/pull-cache-pr.sh` reste identique.
+
+## Critères d'acceptation
+- [ ] L'input est booléen ; aucun `${{ inputs.legacy }}` dans un corps `run:` ; l'assertion « aucune input ne
+      pilote le transfert » est précisée pour tolérer ce choix entre deux fichiers committés et rien d'autre.
+- [ ] Le bloc shell, exécuté par le test, choisit le bon fichier pour `true` et `false`.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/pull-cache-workflow.test.ts`.
+- intégration : 5.3.
+
+## Tier de risque
+tier/3 — `.github/`.
+
+## Notes d'implémentation
+- Supprimé en 5.5 avec `deploy/target.legacy.env`.
+```
+
+### TRA-? (4.5) — Passer `deploy.yml` sur `ubuntu-latest` et le réactiver
+
+```markdown
+## Contexte
+`deploy.yml` n'a pas tourné depuis le 2026-10-24 (runners éteints). Maintenant que `deploy/target.env` vise le
+nouveau serveur (4.1), déjà déployé à la main avec le même `main` (3.6), son premier run ne change rien en prod
+et rétablit le déploiement continu. Plan : docs/plans/sortie-dropcliff.md#partie-4 (D-R5 = a, risque R10).
+**Conditionnel** : n'existe que si D-R5 = a.
+
+## Portée
+Fichiers à modifier :
+- `.github/workflows/deploy.yml` — `runs-on: ubuntu-latest`, commentaire daté
+- `.github/workflows/enable-workflows.yml` — ajouter `deploy`, corriger le commentaire
+- `test/native-ci-triggers.test.ts` — liste réactivée
+- `test/sync-genre-cache-workflow.test.ts` — si une assertion compare le `runs-on` des deux workflows
+Hors-scope explicite :
+- `sync-genre-cache.yml`, `top-up-genres.yml`.
+
+## Contrat
+`runs-on: ubuntu-latest` ; `enable-workflows.yml` énumère `deploy.yml` ; `paths-ignore`, `concurrency`,
+étapes : inchangés (`test/main-push-paths.test.ts` les épingle).
+
+## Critères d'acceptation
+- [ ] Le run déclenché par le merge de cette PR est vert et `/api/odyssey/version` sur le nouveau serveur rend
+      le SHA du merge.
+- [ ] `test/main-push-paths.test.ts`, `test/pull-cache-workflow.test.ts`, `test/native-ci-triggers.test.ts`
+      passent.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : les fichiers cités.
+- intégration : le run de déploiement du merge, lien dans la PR.
+
+## Tier de risque
+tier/3 — `.github/`, déploiement de prod.
+
+## Notes d'implémentation
+- Merger seul, un jour où Raphael peut regarder le run ; ne pas enchaîner avec un autre merge sur `main`.
+```
+
+### TRA-? (5.1) — Action de Raphael : prévenir l'ami et lui demander la redirection 308 à la date de coupure
+
+```markdown
+## Contexte
+L'ancien serveur doit rester tel quel pendant le recouvrement, puis rediriger, puis être nettoyé. Rien de cela
+n'est dans notre dépôt : c'est une demande à l'ami, formulée une fois, avec les trois moments. Plan :
+docs/plans/sortie-dropcliff.md#partie-5 (décision D2, risque R5).
+**Action de Raphael** : message à l'ami, à envoyer dès que 4.1 est mergé.
+
+## Portée
+Aucun fichier du dépôt.
+
+## Contrat
+Le message tient en trois points :
+1. Maintenant : rien à changer ; `dropcliffs.com/api/odyssey/` et `/labs/odyssey/` doivent rester en place
+   jusqu'à une date de coupure convenue (au plus tôt trois semaines après la build 4.3).
+2. À la coupure : remplacer les deux `location` par `return 308 https://<nouveau>$request_uri;` pendant 90
+   jours, puis supprimer ; arrêter et désactiver `odyssey-server.service` ; supprimer `/opt/odyssey-music`,
+   `/opt/odyssey-music-backups`, `/var/lib/track1-mobile`, `/etc/odyssey-music.env`, le fichier `.p8` et la
+   clé CI de `/root/.ssh/authorized_keys` (empreinte fournie) ; le pont yt-dlp sur 18889 s'il ne servait qu'à
+   nous (réponse de 3.5).
+3. Deux questions : à qui est le compte DigitalOcean (D-R4) ; qui a généré `DEPLOY_SSH_KEY`.
+
+## Critères d'acceptation
+- [ ] Le message est envoyé ; sa date et le canal sont dans le ticket.
+- [ ] La réponse (date de coupure acceptée, 308 oui/non, réponses aux deux questions) est dans le ticket ; un
+      refus de la 308 est noté comme tel (R5 assumé).
+
+## Tests attendus
+- aucun.
+
+## Tier de risque
+tier/3 — coordination sur la prod.
+
+## Notes d'implémentation
+- 308 plutôt que 301 : les anciens builds font des `POST` sur `/mobile/v1` ; 308 conserve la méthode.
+```
+
+### TRA-? (5.2) — Action de Raphael : fenêtre de recouvrement, trois semaines minimum
+
+```markdown
+## Contexte
+Les anciens builds TestFlight appellent `dropcliffs.com` ; TestFlight pousse la build 4.3 mais pas
+instantanément. Les deux serveurs tournent en parallèle le temps que les testeurs passent. Plan :
+docs/plans/sortie-dropcliff.md#partie-5 (risque R5).
+**Action de Raphael** : un contrôle par semaine.
+
+## Portée
+Aucun fichier du dépôt.
+
+## Contrat
+Chaque semaine : App Store Connect → TestFlight → testeurs → version installée ; `ssh root@<nouveau> 'grep -c
+/api/odyssey/mobile/v1 /var/log/nginx/access.log'` pour voir le trafic mobile arriver. Fin de fenêtre : tous
+les testeurs actifs sont sur la build 4.3 (ou 6.3) ou plus récente, ou quatre semaines se sont écoulées.
+
+## Critères d'acceptation
+- [ ] Le ticket contient une ligne par semaine : date, testeurs sur l'ancienne build, trafic mobile sur le
+      nouveau serveur.
+- [ ] La date de fin de fenêtre est fixée et communiquée à l'ami (5.1).
+
+## Tests attendus
+- aucun.
+
+## Tier de risque
+tier/2 — observation.
+
+## Notes d'implémentation
+- Les JIT créés par les anciens builds vont sur l'ancien serveur : c'est pour cela que 5.3 existe (R6).
+```
+
+### TRA-? (5.3) — Action de Raphael : dernier rapatriement depuis l'ancien serveur et union vers le nouveau
+
+```markdown
+## Contexte
+Pendant le recouvrement, les anciens builds ont pu matérialiser des nœuds sur l'ancien serveur. Avant la
+coupure, ils reviennent dans le dépôt par le canal validé, puis l'union part vers le nouveau serveur par le
+canal des migrations. Plan : docs/plans/sortie-dropcliff.md#partie-5 (décision D6, risque R6).
+**Action de Raphael** : la CI (4.4) ou son Mac (D-R4) pour l'ancien serveur ; son Mac pour le nouveau.
+
+## Portée
+Fichiers modifiés par la PR que `pull-cache` ouvre : `cache/nodes/*` uniquement.
+
+## Contrat
+1. `curl -s https://dropcliffs.com/api/odyssey/data.json | jq '.nodes | length'` et la même commande sur le
+   nouveau : noter les deux nombres.
+2. `pull-cache` avec `legacy = true` et `apply = true` (ou `ODYSSEY_TARGET_FILE=deploy/target.legacy.env bash
+   deploy/pull-cache.sh --apply` en local) ; relire la PR brouillon ouverte ; la passer en revue, merger.
+3. `git pull` puis `bash deploy/sync-genre-cache.sh --apply` (vise le nouveau serveur par `deploy/target.env`).
+4. Recompter les nœuds du nouveau serveur.
+
+## Critères d'acceptation
+- [ ] Le nombre de nœuds du nouveau serveur après l'étape 3 est supérieur ou égal à celui de l'ancien à
+      l'étape 1.
+- [ ] La PR de `pull-cache` ne contient que des nœuds nouveaux ou tombstonés (`pull-cache-validate.ts` refuse
+      un nœud changé) ; les quatre nombres sont dans le ticket.
+- [ ] `sync-genre-cache.sh --apply` finit par ses fumées `/health` et `/version` vertes sur le nouveau serveur.
+
+## Tests attendus
+- aucun en CI ; nombres et liens de PR dans le ticket.
+
+## Tier de risque
+tier/3 — écriture sur la prod.
+
+## Notes d'implémentation
+- `sync-genre-cache.sh` arrête puis relance `odyssey-server.service` sur la cible et garde une sauvegarde dans
+  `/opt/odyssey-music-backups` : c'est le canal attendu, pas un `rsync` direct.
+```
+
+### TRA-? (5.4) — Action de Raphael : coupure chez l'ami et vérification de la redirection
+
+```markdown
+## Contexte
+Dernier contact de notre système avec l'ancien serveur. L'ami applique ce que 5.1 a demandé ; Raphael vérifie
+depuis l'extérieur. Plan : docs/plans/sortie-dropcliff.md#partie-5.
+**Action de Raphael** : coordination avec l'ami, à la date fixée en 5.2 et après 5.3.
+
+## Portée
+Aucun fichier du dépôt.
+
+## Contrat
+1. Confirmer à l'ami que 5.3 est fait et qu'il peut couper.
+2. Après sa confirmation : `curl -sI https://dropcliffs.com/api/odyssey/health` et `curl -sI
+   https://dropcliffs.com/labs/odyssey/`.
+3. Si un appareil a encore une ancienne build : l'ouvrir, vérifier que le catalogue charge (via la 308).
+
+## Critères d'acceptation
+- [ ] Les deux `curl` rendent `308` avec un `Location` vers `https://<nouveau>/...` (ou, si l'ami a refusé la
+      redirection, un code 404/502 noté dans le ticket avec la date).
+- [ ] L'ami confirme l'arrêt du service et la suppression des chemins listés en 5.1 ; sa confirmation est dans
+      le ticket.
+- [ ] `ssh root@<nouveau> 'tail -n 50 /var/log/nginx/access.log'` montre toujours du trafic normal après la
+      coupure.
+
+## Tests attendus
+- aucun.
+
+## Tier de risque
+tier/3 — coupure de prod.
+
+## Notes d'implémentation
+- Ne rien supprimer côté dépôt avant 5.5 : `deploy/target.legacy.env` sert encore à relire ce qui a été coupé.
+```
+
+### TRA-? (5.5) — Nettoyer le dépôt : `target.legacy.env`, input `legacy`, ADR de sortie
+
+```markdown
+## Contexte
+L'ancien serveur n'existe plus pour nous. Le dépôt retire ce qui le nommait encore et consigne la décision dans
+un ADR. Plan : docs/plans/sortie-dropcliff.md#partie-5.
+
+## Portée
+Fichiers à supprimer :
+- `deploy/target.legacy.env`
+Fichiers à modifier :
+- `.github/workflows/pull-cache.yml` — retirer l'input `legacy` et la branche de l'étape (si 4.4 a existé)
+- `test/pull-cache-workflow.test.ts`, `test/deploy-target.test.ts` — retirer la tolérance au fichier legacy
+- `docs/server.md` — section « migrer d'un serveur à l'autre » : le fichier legacy devient un exemple, plus un
+  fichier présent
+Fichiers à créer :
+- `docs/adr/<date>-sortie-dropcliff.md` — contexte, décision (D1 à D6 en résumé), conséquences, liens vers ce
+  plan et les tickets
+Hors-scope explicite :
+- `docs/plans/sortie-dropcliff.md` (reste tel quel, avec ses cases cochées).
+
+## Contrat
+Aucun nouveau contrat ; après merge, `grep -rn -E "dropcliffs|46\.101\.167\.241" deploy/ scripts/*.sh
+.github/workflows src/ ios/ docs/track1-*.md docs/server.md` ne rend rien.
+
+## Critères d'acceptation
+- [ ] La commande `grep` ci-dessus ne rend rien (assertion ajoutée à `test/deploy-target.test.ts`, hors
+      `docs/adr/`, `docs/plans/`, `mobile/`, `scripts/migrations/`, `scripts/proofs/`).
+- [ ] `pull-cache.yml` n'a plus que l'input `apply` ; ses tests passent.
+- [ ] L'ADR existe, en français, avec la date de la coupure.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/deploy-target.test.ts`, `test/pull-cache-workflow.test.ts`.
+- intégration : aucune.
+
+## Tier de risque
+tier/3 — `deploy/`, `.github/`.
+
+## Notes d'implémentation
+- Si D-R3 = b (identifiants gardés), `com.dropcliffs` reste dans `ios/` : le `grep` du critère porte sur
+  `dropcliffs|46\.101` hors de ce motif ; l'écrire ainsi dans le test et le dire dans l'ADR.
+```
+
+### TRA-? (5.6) — Action de Raphael : rotation de la clé CI
+
+```markdown
+## Contexte
+`DEPLOY_SSH_KEY` a une provenance inconnue (peut-être générée par l'ami) et sa moitié publique a vécu sur une
+machine qui n'est plus la nôtre. Maintenant que l'ancien serveur est coupé, la clé est remplacée par une paire
+que Raphael génère. Plan : docs/plans/sortie-dropcliff.md#partie-5 (décision D4).
+**Action de Raphael** : poste avec `ssh-agent`, droits d'administration GitHub.
+
+## Portée
+Fichiers à modifier (PR de deux lignes ouverte par Raphael) :
+- `deploy/server/authorized_keys` — ajouter la nouvelle clé publique CI (commentaire `odyssey-ci-deploy
+  <date>`), retirer l'ancienne (`legacy`)
+
+## Contrat
+1. `ssh-keygen -t ed25519 -C odyssey-ci-deploy -f <chemin hors dépôt>` sans phrase de passe (clé de CI).
+2. PR sur `deploy/server/authorized_keys` ; merge ; `bash deploy/provision-server.sh` (applique le fichier).
+3. GitHub → Settings → Secrets → `DEPLOY_SSH_KEY` ← nouvelle clé privée.
+4. Lancer `deploy` et `pull-cache` (sans `apply`) en `workflow_dispatch`.
+5. Supprimer la clé privée du poste, ou la ranger dans le gestionnaire de mots de passe.
+
+## Critères d'acceptation
+- [ ] `ssh root@<nouveau> 'cat /root/.ssh/authorized_keys'` contient la clé de Raphael et la nouvelle clé CI,
+      et plus l'ancienne (comparer l'empreinte notée en 3.5).
+- [ ] Les deux runs de l'étape 4 sont verts.
+- [ ] La date de rotation est dans le ticket.
+
+## Tests attendus
+- aucun en CI ; liens des runs dans le ticket.
+
+## Tier de risque
+tier/3 — secrets de prod.
+
+## Notes d'implémentation
+- Ordre impératif : fichier committé et provision d'abord, secret ensuite, sinon la CI se retrouve sans accès
+  entre les deux.
+```
+
+### TRA-? (6.1) — Action de Raphael : App IDs, app App Store Connect, profil et secrets pour les nouveaux identifiants
+
+```markdown
+## Contexte
+Renommer les identifiants de bundle (D-R3 = a) commence côté Apple : sans App ID ni profil, 6.2 ne peut pas
+être archivé. Le compte Apple Developer est à Raphael. Plan : docs/plans/sortie-dropcliff.md#partie-6.
+**Action de Raphael** : compte Apple Developer, droits d'administration GitHub. Le domaine (D-R1) doit être
+connu pour choisir le préfixe inversé.
+
+## Portée
+Aucun fichier du dépôt (les secrets et variables sont dans l'Environment GitHub `testflight`).
+
+## Contrat
+1. developer.apple.com → Identifiers : trois App IDs explicites `<tld>.<domaine>.track1`, `.development`,
+   `.preview`, capacité Push Notifications sur les trois.
+2. App Store Connect : nouvelle app Track1 sur `<tld>.<domaine>.track1`.
+3. Profils : un profil de distribution App Store pour `<tld>.<domaine>.track1` ; en base64 dans le secret
+   `IOS_APPSTORE_PROFILE_BASE64` ; son nom dans la variable `TRACK1_APPSTORE_PROFILE_NAME`.
+4. La clé APNs `.p8` existante est une clé d'équipe : rien à changer.
+
+## Critères d'acceptation
+- [ ] Les trois App IDs existent avec Push Notifications ; l'app App Store Connect existe ; captures dans le
+      ticket (sans identifiants de compte).
+- [ ] Le secret et la variable de l'Environment `testflight` sont mis à jour (date dans le ticket) ; les quatre
+      autres secrets et deux variables listés par `test/ios-testflight-workflow.test.ts` sont inchangés.
+- [ ] Le préfixe choisi est noté dans le ticket : 6.2 le reprend tel quel.
+
+## Tests attendus
+- aucun.
+
+## Tier de risque
+tier/3 — identité de l'app, secrets.
+
+## Notes d'implémentation
+- Les cibles de test (`.tests`, `.uitests`) n'ont pas besoin d'App ID : elles tournent sur simulateur.
+```
+
+### TRA-? (6.2) — Renommer les identifiants de bundle dans `ios/`, les scripts, les tests et les docs
+
+```markdown
+## Contexte
+Les identifiants `com.dropcliffs.track1*` sont écrits dans trois xcconfig, le `project.pbxproj` (cibles de
+test), trois scripts, trois tests et deux docs. Ce ticket les remplace par le préfixe choisi en 6.1, et rien
+d'autre : un seul type de changement. Plan : docs/plans/sortie-dropcliff.md#partie-6 (décision D-R3 = a).
+
+## Portée
+Fichiers à modifier :
+- `ios/Configurations/Development.xcconfig`, `Preview.xcconfig`, `Production.xcconfig` — l.3
+- `ios/Track1.xcodeproj/project.pbxproj` — l.380-385 (identifiants des cibles `.tests` et `.uitests`)
+- `ios/scripts/testflight.sh` — l.17 ; `ios/scripts/archive.sh` — l.16 ; `ios/scripts/check.sh` — l.635
+- `test/ios-testflight.test.ts` — l.42, l.101 ; `test/ios-archive.test.ts` — l.101, l.241-242 ;
+  `test/ios-check.test.ts` — l.1142-1153
+- `docs/track1-testflight.md` — l.44, 52, 89, 353, 390, 403 ; `docs/track1-builds.md` — l.197-199
+Hors-scope explicite :
+- `src/env.ts` (1.4 l'a rendu indépendant), `test/mobile/apns-sender.test.ts` (littéraux de test, valides).
+- Tout autre réglage de `project.pbxproj` ; `mobile/`.
+
+## Contrat
+`PRODUCT_BUNDLE_IDENTIFIER = <prefix>.track1` (Production), `<prefix>.track1.development`,
+`<prefix>.track1.preview` ; cibles de test `<même id>.tests` et `.uitests` ; `testflight.sh:17` =
+`<prefix>.track1`, `archive.sh:16` = `<prefix>.track1.preview`, `check.sh:635` = préfixe `<prefix>.track1.`.
+`<prefix>` est celui noté en 6.1.
+
+## Critères d'acceptation
+- [ ] `grep -rn "com.dropcliffs" ios/ test/ docs/track1-testflight.md docs/track1-builds.md` ne rend que
+      `test/mobile/apns-sender.test.ts`.
+- [ ] `test/ios-testflight.test.ts` (« signs the app target only… », qui lit les xcconfig et le pbxproj)
+      vérifie que les six identifiants partagent `<prefix>.track1`.
+- [ ] `ios-check` est vert sur le runner Mac (compilation et tests unitaires) ; `test/ios-archive.test.ts`
+      « keeps hosts out of the repository » passe.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : les trois tests iOS cités, adaptés.
+- intégration : `ios-check` en CI.
+
+## Tier de risque
+tier/2 — identité de l'app ; Raphael relit le diff (une dizaine de lignes).
+
+## Notes d'implémentation
+- Un seul runner `ios` : ouvrir la PR en brouillon, la passer prête quand le runner est libre.
+- Ne pas toucher à `TRACK1_API_BASE_URL` ni aux domaines `track1.example` des xcconfig.
+```
+
+### TRA-? (6.3) — Action de Raphael : topics APNs sur le nouveau serveur, nouvelle build TestFlight, testeurs réinvités
+
+```markdown
+## Contexte
+Avec 1.4, le serveur accepte n'importe quel couple de topics bien formé ; avec 6.2, l'app porte les nouveaux
+identifiants. Il reste à aligner le fichier env du nouveau serveur et à publier la build sur la nouvelle app
+TestFlight. Plan : docs/plans/sortie-dropcliff.md#partie-6.
+**Action de Raphael** : `ssh-agent`, App Store Connect, droits GitHub.
+
+## Portée
+Aucun fichier du dépôt.
+
+## Contrat
+1. `ssh root@<nouveau>` : dans `/etc/odyssey-music.env`, `APNS_TOPIC_PRODUCTION=<prefix>.track1` et
+   `APNS_TOPIC_PREVIEW=<prefix>.track1.preview` ; `systemctl restart odyssey-server.service` ; `journalctl -u
+   odyssey-server -n 50`.
+2. Lancer `ios-testflight` depuis `main` (6.2 mergé).
+3. App Store Connect → nouvelle app → TestFlight : inviter les testeurs ; installer ; ouvrir l'app.
+
+## Critères d'acceptation
+- [ ] Le journal ne montre aucune erreur de configuration APNs ; `/api/odyssey/health` répond.
+- [ ] Le job `ios-testflight` est vert et sa vérification `codesign` montre `<prefix>.track1`.
+- [ ] Les testeurs sont invités sur la nouvelle app ; l'ancienne app TestFlight est marquée obsolète dans le
+      ticket (pas supprimée tant que 5.4 n'est pas fait).
+
+## Tests attendus
+- aucun en CI.
+
+## Tier de risque
+tier/3 — réglage de prod.
+
+## Notes d'implémentation
+- Les entrées du store APNs copiées en 3.5 portent l'ancien topic : l'app native n'enregistre rien aujourd'hui,
+  elles sont inertes ; les laisser.
+```
+
+### TRA-? (7.1) — Écrire le pont minimal `src/ytdlp-bridge.ts`
+
+```markdown
+## Contexte
+`src/stream.ts:37` attend un service local `GET /download/:videoId` qui rend un flux m4a ; sur l'ancien
+serveur, ce pont n'est pas à nous. Ce ticket l'écrit, au plus petit : un processus HTTP qui lance `yt-dlp` et
+renvoie sa sortie. Plan : docs/plans/sortie-dropcliff.md#partie-7 (décision D-R6 = a, risque R7).
+**Prérequis** : depuis le nouveau serveur, `yt-dlp -f 'bestaudio[ext=m4a]/bestaudio' -o - --no-playlist
+'https://www.youtube.com/watch?v=<id connu>' | head -c 1000000 > /dev/null` réussit. Sinon, fermer ce ticket
+(won't do) et noter D-R6 = b dans le plan.
+
+## Portée
+Fichiers à créer :
+- `src/ytdlp-bridge.ts`
+- `test/ytdlp-bridge.test.ts`
+Fichiers à modifier :
+- `src/stream.ts` — exporter `isValidVideoId` s'il ne l'est pas déjà (l.25) ; rien d'autre
+Hors-scope explicite :
+- `src/server.ts`, `src/config.ts` (`YTDLP_BRIDGE_URL` inchangé), `deploy/` (7.2), toute mise en cache (le
+  serveur la fait déjà).
+
+## Contrat
+    // src/ytdlp-bridge.ts — a local HTTP bridge: GET /download/:videoId streams the audio yt-dlp writes to stdout
+    export interface BridgeOptions { host: string; port: number; ytdlpBin: string; maxConcurrent: number }
+    export function readBridgeOptions(env: NodeJS.ProcessEnv): BridgeOptions;   // YTDLP_BRIDGE_HOST (127.0.0.1), YTDLP_BRIDGE_PORT (18889), YTDLP_BIN (yt-dlp), YTDLP_BRIDGE_MAX_CONCURRENT (2)
+    export function startBridge(options: BridgeOptions): Promise<{ close(): Promise<void> }>;
+    // `tsx src/ytdlp-bridge.ts` starts it with readBridgeOptions(process.env) and stops on SIGTERM
+Routes : `GET /health` → 200 `{ "ok": true }` ; `GET /download/:videoId` → 400 si `isValidVideoId` refuse, 503
+si `maxConcurrent` téléchargements sont en cours, sinon lance `<ytdlpBin> -f bestaudio[ext=m4a]/bestaudio -o -
+--no-playlist --quiet --no-warnings -- https://www.youtube.com/watch?v=<id>` et renvoie sa sortie standard en
+200 `audio/mp4` (transfert par morceaux) ; sortie non nulle avant le premier octet → 502 avec les 500 derniers
+caractères de la sortie d'erreur ; après le premier octet → la connexion est coupée ; toute autre route → 404.
+Le processus enfant est tué si le client se déconnecte.
+
+## Critères d'acceptation
+- [ ] Avec un faux `yt-dlp` sur le `PATH` qui écrit 64 Kio puis sort en 0, la réponse est 200, `audio/mp4`, et
+      les octets reçus sont identiques.
+- [ ] Faux `yt-dlp` qui sort en 1 sans écrire → 502 et le corps contient la fin de sa sortie d'erreur.
+- [ ] Identifiant invalide (`../x`, 5 caractères) → 400 sans lancer de processus (le faux `yt-dlp` écrit un
+      marqueur quand il tourne).
+- [ ] Trois requêtes simultanées avec `maxConcurrent = 2` : la troisième reçoit 503.
+- [ ] Déconnexion du client pendant le flux → le processus enfant reçoit un signal (le faux `yt-dlp` écrit un
+      marqueur sur `SIGTERM`).
+- [ ] `/health` rend 200 ; une autre route rend 404 ; `readBridgeOptions` applique les quatre défauts.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/ytdlp-bridge.test.ts` — les six critères, serveur démarré sur un port libre.
+- intégration : aucune en CI (pas de réseau) ; 7.2 sur le serveur.
+
+## Tier de risque
+tier/2 — nouveau service local sans état, exposé sur l'interface locale seulement.
+
+## Notes d'implémentation
+- Aucune dépendance nouvelle : `node:http`, `node:child_process`. Pas d'`any`, pas d'export default.
+- L'identifiant est validé avant toute concaténation ; `--` sépare les options de l'URL.
+- Le serveur Odyssey (`src/stream.ts`) met déjà en cache : le pont ne garde rien sur disque.
+```
+
+### TRA-? (7.2) — Lancer le pont par une unité systemd écrite par `deploy-server.sh`
+
+```markdown
+## Contexte
+Le pont de 7.1 doit tourner sur le serveur à côté d'`odyssey-server`. `deploy-server.sh` écrit déjà l'unité du
+serveur (l.141-171) ; il écrit la seconde de la même manière. Plan : docs/plans/sortie-dropcliff.md#partie-7.
+
+## Portée
+Fichiers à modifier :
+- `deploy/deploy-server.sh` — second heredoc quoté `<<'BRIDGE_UNIT'` après l'unité existante ; `Wants=`
+  ajouté à `odyssey-server.service` ; `systemctl enable --now odyssey-ytdlp-bridge.service` ; contrôle `curl
+  -fsS http://127.0.0.1:18889/health`
+- `test/scoped-slugs-deploy-flag.test.ts` — doit passer sans modification (son extraction vise
+  `odyssey-server.service`)
+Fichiers à créer :
+- `test/deploy-bridge-unit.test.ts`
+Hors-scope explicite :
+- `src/`, nginx (le pont n'est pas exposé), `bootstrap-env.sh`.
+
+## Contrat
+Unité `odyssey-ytdlp-bridge.service` : `After=network-online.target`, `Wants=network-online.target`,
+`WorkingDirectory=/opt/odyssey-music`, `Environment=YTDLP_BRIDGE_PORT=18889`,
+`ExecStart=/opt/odyssey-music/node_modules/.bin/tsx /opt/odyssey-music/src/ytdlp-bridge.ts`,
+`Restart=on-failure`, `RestartSec=3`, `User=root`, journal pour les sorties, `WantedBy=multi-user.target`.
+`odyssey-server.service` gagne `Wants=odyssey-ytdlp-bridge.service`.
+
+## Critères d'acceptation
+- [ ] Le heredoc `BRIDGE_UNIT` contient exactement les directives ci-dessus (test texte) ; l'unité
+      `odyssey-server.service` contient `Wants=odyssey-ytdlp-bridge.service`.
+- [ ] Le bloc distant appelle `systemctl daemon-reload` avant `enable --now` du pont, et le contrôle `/health`
+      du pont avant celui du serveur.
+- [ ] `test/scoped-slugs-deploy-flag.test.ts` passe sans modification.
+- [ ] Après déploiement par Raphael : `curl -fsS https://<nouveau>/api/odyssey/stream/<id connu>` rend de
+      l'audio, et la page web joue un extrait.
+- [ ] `npm run check` est vert.
+
+## Tests attendus
+- unitaire : `test/deploy-bridge-unit.test.ts` en texte, sur le modèle de l'extraction de heredoc de
+  `test/scoped-slugs-deploy-flag.test.ts`.
+- intégration : le déploiement et la lecture ci-dessus.
+
+## Tier de risque
+tier/3 — `deploy/`.
+
+## Notes d'implémentation
+- yt-dlp casse souvent avec YouTube : `docs/server.md` documente `yt-dlp -U` ; pas de timer dans ce ticket.
+- Diff ≤ 200 lignes : l'unité fait une quinzaine de lignes, le test une soixantaine.
+```
