@@ -19,11 +19,11 @@ final class PlayerNowBarTests: XCTestCase {
 	private func bar(
 		title: String = "Cosmogramma", artist: String? = "Flying Lotus",
 		cover: Image? = Image(systemName: "music.note"), actions: [ListeningAction]? = nil,
-		isOpening: Bool = false
+		isOpening: Bool = false, previewState: PreviewPlaybackState? = nil, togglePreview: (() -> Void)? = nil
 	) -> PlayerNowBar {
 		PlayerNowBar(
 			title: title, artist: artist, cover: cover, actions: actions ?? self.actions(), isOpening: isOpening,
-			open: { _ in })
+			previewState: previewState, togglePreview: togglePreview, open: { _ in })
 	}
 
 	/// The size the bar takes when the page proposes `width`: its own width when there is room for it.
@@ -170,6 +170,65 @@ final class PlayerNowBarTests: XCTestCase {
 				}
 			}
 		}
+	}
+
+	// MARK: - Excerpt control (TRA-854)
+
+	func testTheExcerptControlIdentifiersAndGlyphSizeAreTheContractOnes() {
+		XCTAssertEqual(Metrics.previewToggleIdentifier, "player-preview-toggle")
+		XCTAssertEqual(Metrics.previewGlyphSize, 14)
+		XCTAssertEqual(rgbaBytes(Metrics.previewVeil), rgbaBytes(Track1Tokens.colorGlassPill))
+		XCTAssertLessThan(Metrics.previewVeilSize, Metrics.coverSize, "The veil sits inside the cover.")
+	}
+
+	func testEachExcerptStateDrawsItsGlyphOrNone() {
+		let expected: [(PreviewPlaybackState?, Track1Icon.Glyph?)] = [
+			(nil, nil), (.idle, nil), (.loading, nil), (.playing, .pause), (.paused, .play), (.ended, .play),
+			(.failed, nil),
+		]
+		for (state, glyph) in expected {
+			XCTAssertEqual(PlayerNowBar.previewGlyph(for: state), glyph, "\(String(describing: state))")
+		}
+	}
+
+	func testTheControlExistsOnlyWhereThereIsAGlyphAndAToggle() {
+		for state in [PreviewPlaybackState.playing, .paused, .ended] {
+			XCTAssertTrue(bar(previewState: state, togglePreview: {}).showsPreviewControl, "\(state)")
+			XCTAssertFalse(bar(previewState: state, togglePreview: nil).showsPreviewControl, "\(state), no toggle")
+			XCTAssertNotNil(PreviewPlaybackModel.controlLabel(for: state), "\(state): a control needs a label")
+		}
+		for state in [PreviewPlaybackState.idle, .loading, .failed] {
+			XCTAssertFalse(bar(previewState: state, togglePreview: {}).showsPreviewControl, "\(state)")
+		}
+		XCTAssertFalse(bar().showsPreviewControl, "Without an excerpt the cover stays decorative.")
+	}
+
+	func testTheGlyphIsLaidOverTheCoverAndTheBarDoesNotMove() {
+		let plain = size(of: bar())
+		for state in [PreviewPlaybackState.playing, .paused, .ended] {
+			let withControl = size(of: bar(previewState: state, togglePreview: {}))
+			XCTAssertEqual(withControl.width, plain.width, accuracy: 0.5, "\(state)")
+			XCTAssertEqual(withControl.height, plain.height, accuracy: 0.5, "\(state)")
+		}
+		let noCover = size(of: bar(cover: nil, previewState: .playing, togglePreview: {}))
+		XCTAssertEqual(noCover.width, size(of: bar(cover: nil)).width, accuracy: 0.5, "The placeholder cover too.")
+	}
+
+	func testATapOnTheCoverTogglesTheExcerptOnce() {
+		var calls = 0
+		let shown = bar(previewState: .paused, togglePreview: { calls += 1 })
+		shown.activatePreview()
+		XCTAssertEqual(calls, 1)
+	}
+
+	/// The outgoing links wait while one opens; the excerpt control does not wait for them.
+	func testALinkThatOpensDoesNotDisableTheExcerptControl() {
+		var calls = 0
+		let shown = bar(isOpening: true, previewState: .playing, togglePreview: { calls += 1 })
+		XCTAssertTrue(shown.buttonsAreDisabled, "The links are disabled.")
+		XCTAssertTrue(shown.showsPreviewControl, "The excerpt control is still there.")
+		shown.activatePreview()
+		XCTAssertEqual(calls, 1)
 	}
 
 	func testTheBarIsAsWideAsItsContentLikeTheMockup() {

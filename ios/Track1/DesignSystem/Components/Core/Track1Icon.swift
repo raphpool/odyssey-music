@@ -5,9 +5,10 @@ import SwiftUI
 /// per color. The icon is decorative: the control that wraps it carries the accessibility label.
 struct Track1Icon: View {
 	/// Declaration order is the order of the Figma Icon frame and of its doc. `arrowDownRight` comes last: it
-	/// is the icon added to the Figma frame after the others, for the "Tous" chip (TRA-636).
+	/// is the icon added to the Figma frame after the others, for the "Tous" chip (TRA-636). `pause` follows it:
+	/// the Now bar's excerpt control has no Figma node, so it is an SF Symbol only (TRA-854).
 	enum Glyph: CaseIterable {
-		case check, chevronDown, chevronRight, close, home, more, musicNote, play, search, arrowDownRight
+		case check, chevronDown, chevronRight, close, home, more, musicNote, play, search, arrowDownRight, pause
 
 		var systemName: String {
 			switch self {
@@ -21,6 +22,7 @@ struct Track1Icon: View {
 			case .play: "play.fill"
 			case .search: "magnifyingglass"
 			case .arrowDownRight: "arrow.down.right"
+			case .pause: "pause.fill"
 			}
 		}
 	}
