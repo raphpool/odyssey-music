@@ -212,6 +212,14 @@ describe("hosted job conditions (TRA-703)", () => {
 			'contains(github.event.comment.body, \'@claude\') && contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)',
 		);
 	});
+
+	// TRA-870 (2026-11-30): deploy.yml was never disabled in the Actions tab (the API said `active`); its freeze
+	// only held because `[self-hosted, linux]` was unreachable. Now that it runs on a hosted runner, the freeze
+	// until the switch to the new server (plan 4.5) lives in the file: the job is skipped, on push and on dispatch,
+	// unless the repository variable DEPLOY_ENABLED is "true". Absent variable = no deploy, the safe default.
+	it("freezes the deploy job behind the DEPLOY_ENABLED repository variable, on every trigger", () => {
+		expect(jobIfOf("deploy.yml", "deploy")).toBe("vars.DEPLOY_ENABLED == 'true'");
+	});
 });
 
 // TRA-784 (2026-11-17): enable-workflows.yml turns the PR workflows back on with a write token, so it must stay
