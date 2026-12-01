@@ -296,11 +296,14 @@ une PR de quelques lignes qu'il ouvre lui-même ; ces tâches sont des tickets L
 ### Partie 1 — Une seule adresse et retrait du mort (refactor, prod inchangée)
 
 Livrable seul : la prod est la même, `deploy/target.env` est la seule place qui la nomme, tous les workflows
-tournent sur des runners hébergés, le code serveur ne connaît plus les identifiants de bundle, et l'audio web
-(déjà hors service, le pont ne tournant nulle part de connu) a disparu du code.
+tournent sur des runners hébergés, plus aucun runner auto-hébergé n'est enregistré ni allumé, le code serveur ne
+connaît plus les identifiants de bundle, et l'audio web (déjà hors service, le pont ne tournant nulle part de
+connu) a disparu du code.
 
 Sessions parallèles : **1.1, 1.3, 1.4, 1.5, 1.6, 1.7 n'ont aucun fichier en commun** et partent ensemble.
-1.2 attend 1.1 et 1.3 (mêmes workflows et mêmes tests) ; 1.8 attend 1.1 (mêmes scripts `deploy/`).
+1.2 attend 1.1 et 1.3 (mêmes workflows et mêmes tests) ; 1.8 attend 1.1 (mêmes scripts `deploy/`). Ajout du
+2026-12-01 : le retrait des runners (1.9, 1.10, 1.11) est avancé ici depuis la Partie 5, parce qu'ils sont en
+ligne sur un dépôt public ; il ne dépend que de 1.3 (mergé par #769) et, pour 1.10, de 2.1.
 
 - [ ] TRA-868 1.1 [P] Déclarer la cible de déploiement dans `deploy/target.env` et la faire lire par les six scripts — tier/3, 3 pts
 - [ ] TRA-869 1.2 Lire `deploy/target.env` dans les trois workflows SSH — tier/3, 2 pts (après 1.1 et 1.3)
@@ -310,6 +313,9 @@ Sessions parallèles : **1.1, 1.3, 1.4, 1.5, 1.6, 1.7 n'ont aucun fichier en com
 - [ ] TRA-873 1.6 [P] Retirer le lecteur audio de la page web (`web/index.html`, `web/styles.css`, `web/design.html`) — tier/2, 2 pts
 - [ ] TRA-874 1.7 [P] Retirer `/stream/`, `/resolve/` et le résolveur YouTube du serveur — tier/2, 3 pts
 - [ ] TRA-875 1.8 Retirer yt-dlp, ffmpeg et `stream-cache` des scripts de déploiement, clore l'ADR du pont — tier/3, 1 pt (après 1.1)
+- [ ] TRA-905 1.9 Retirer les derniers commentaires `self-hosted` des workflows (`ai-review.yml`, `review-gate.yml`, `mobile-ci.yml`) **et** corriger les commentaires faux introduits par #769 : `deploy.yml` l.28-30 (l'échec du 2026-11-30 tient à la clé vide, pas à l'absence de runner) et l.35-36 (runners en ligne, pas « off since 2026-10-24 »), même phrase dans `pull-cache.yml:36`, `sync-genre-cache.yml:31`, `top-up-genres.yml:60` — tier/3, 1 pt (après 1.3 ; mêmes fichiers que 1.2 à d'autres lignes : merger l'un après l'autre). Pas de fiche : ticket créé par une session, cette ligne complète sa portée.
+- [ ] TRA-898 1.10 [P] Retirer `deploy/ci-runner/` — tier/3, 1 pt (après 1.3 et 2.1)
+- [ ] TRA-899 1.11 Action de Raphael : supprimer la machine des runners Hetzner et désinscrire les runners dans GitHub — 1 h (après 1.3 ; urgent : machine en ligne)
 
 ### Partie 2 — Un serveur reproductible (code sans effet sur la prod, puis création)
 
@@ -320,45 +326,54 @@ du dépôt ; la prod courante n'est pas touchée tant que `deploy/target.env` ne
 - [ ] TRA-877 2.2 [P] Écrire les templates nginx `deploy/nginx/odyssey-bootstrap.conf.tmpl` et `odyssey.conf.tmpl` — tier/3, 1 pt
 - [ ] TRA-878 2.3 Écrire `deploy/provision-server.sh` et `deploy/server/authorized_keys` — tier/3, 3 pts (après 1.1, 2.2)
 - [ ] TRA-879 2.4 Rendre `deploy/bootstrap-env.sh` non destructif et complet — tier/3, 2 pts (après 1.1, 1.8)
-- [ ] TRA-880 2.5 Écrire le runbook `docs/server.md` — tier/1, 2 pts (après 2.3, 2.4, 3.3)
-- [ ] TRA-881 2.6 Action de Raphael : DNS `track1.ciree.studio` chez GoDaddy, serveur Hetzner, provision — 2 h (après 2.1, 2.3)
+- [ ] TRA-880 2.5 Écrire le runbook `docs/server.md` — tier/1, 2 pts (après 2.3, 2.4, 3.1)
+- [ ] TRA-881 2.6 Action de Raphael : DNS `track1.ciree.studio` chez GoDaddy, serveur Hetzner, nouvelle clé CI, provision — 2 h 30 (après 2.1, 2.3)
 
-### Partie 3 — Migration des états (exige l'ancien serveur, par la clé CI)
+### Partie 3 — Rapatrier sans accès à l'ancien serveur, puis mettre le nouveau en service
 
-Livrable seul : le nouveau serveur porte les trois états et sert l'API et la page sur `track1.ciree.studio` ;
-l'ancien continue de servir les builds existants.
+Réécrite le 2026-12-01 (D8, D9). Livrable seul, en deux temps : après 3.2, le dépôt contient tous les nœuds de
+l'ancienne prod, lus par son API publique, sans aucun accès SSH et sans le nouveau serveur ; après 3.3, le
+nouveau serveur sert l'API et la page sur `track1.ciree.studio` avec ces nœuds, des secrets reconstruits et un
+état mobile vide. L'ancien continue de servir les builds existants, sans nous.
 
-- [ ] TRA-816 3.1 (existant, In Progress) Ramener dans le dépôt les nœuds créés en prod — débloqué par 1.3 ; TRA-817 en dépend et reste hors de ce plan
-- [ ] TRA-882 3.2 Écrire `deploy/migrate-state.sh` : inventaire sans secret — tier/3, 2 pts (après 1.1)
-- [ ] TRA-883 3.3 Ajouter `--apply` à `deploy/migrate-state.sh` : copie des trois états — tier/3, 2 pts (après 3.2)
-- [ ] TRA-884 3.4 Écrire `.github/workflows/migrate-state.yml` — tier/3, 2 pts (après 1.3, 3.3)
-- [ ] TRA-885 3.5 Action de Raphael : autoriser la clé CI sur le nouveau serveur, lire l'inventaire, copier les états — 2 h (après 2.6, 3.4)
-- [ ] TRA-886 3.6 Action de Raphael : premier déploiement sur le nouveau serveur — 2 h (après 3.5, TRA-816, 1.7, 1.8)
+- [ ] TRA-? 3.1 [P] Écrire `scripts/pull-public-nodes.ts` : rapatrier les nœuds de prod par l'API publique — tier/2, 3 pts (aucune dépendance : `deploy/target.env` est sur `main`)
+- [ ] TRA-816 3.2 (existant, In Progress, réécrit en tâche données) Ramener dans le dépôt les nœuds créés en prod, par l'API publique — tier/2, 1 pt (après 3.1) ; TRA-817 en dépend et reste hors de ce plan
+- [ ] TRA-886 3.3 Action de Raphael : amorcer les secrets et premier déploiement sur le nouveau serveur — 2 h (après 2.4, 2.6, 3.2, 1.7, 1.8)
+
+Supprimées le 2026-12-01, sans objet faute d'accès à l'ancien serveur (D-R4, D5) : TRA-882 (ex-3.2,
+`migrate-state.sh` inventaire), TRA-883 (ex-3.3, `--apply`), TRA-884 (ex-3.4, `migrate-state.yml`) ; TRA-885
+(ex-3.5) est absorbée par 2.6, qui pose la nouvelle clé CI dans la même PR et la même provision (D4).
 
 ### Partie 4 — Bascule du dépôt et de l'app
 
 Livrable seul : le dépôt et la build TestFlight courante parlent au nouveau serveur ; l'ancien reste debout
 pour les anciens builds.
 
-- [ ] TRA-887 4.1 Basculer `deploy/target.env` sur le nouveau serveur, garder l'ancien dans `deploy/target.legacy.env` — tier/3, 1 pt (après 3.6)
+- [ ] TRA-887 4.1 Basculer `deploy/target.env` sur le nouveau serveur — tier/3, 1 pt (après 3.3)
 - [ ] TRA-888 4.2 [P] Pointer le user-agent MusicBrainz sur `track1.ciree.studio` — tier/2, 1 pt (après 2.6)
 - [ ] TRA-889 4.3 Action de Raphael : `TRACK1_API_BASE_URL` sur le nouveau domaine, build TestFlight, vérification sur iPhone — 1 h (après 4.1)
-- [ ] TRA-890 4.4 Ajouter l'input booléen `legacy` à `pull-cache.yml` — tier/3, 1 pt (après 4.1)
-- [ ] TRA-891 4.5 Réactiver `deploy.yml` — tier/3, 1 pt (après 4.1, un jour où Raphael regarde le run)
+- [ ] TRA-891 4.4 Dégeler `deploy.yml` — tier/3, 1 pt (après 4.1, un jour où Raphael regarde le run)
 
-### Partie 5 — Double run, coupure, retrait des runners
+Supprimée le 2026-12-01 : TRA-890 (ex-4.4, input `legacy` de `pull-cache.yml`) — plus de lecture SSH de
+l'ancien serveur ; le dernier passage (5.1) lit l'API publique.
 
-Livrable seul : l'ancien serveur ne sert plus rien à nous, la clé CI partagée est remplacée, le dépôt ne connaît
-plus que le nouveau serveur, plus aucune trace des runners auto-hébergés.
+### Partie 5 — Dernier passage public et fin chez l'ami
 
-- [ ] TRA-892 5.1 Action de Raphael : prévenir l'ami et lui demander la redirection 308 à la date de coupure — 1 h (dès 4.1)
-- [ ] TRA-893 5.2 Action de Raphael : fenêtre de recouvrement, trois semaines minimum — 1 h/semaine (après 4.3)
-- [ ] TRA-894 5.3 Action de Raphael : dernier rapatriement depuis l'ancien serveur et union vers le nouveau — 2 h (après 5.2, 4.4)
-- [ ] TRA-895 5.4 Action de Raphael : coupure chez l'ami et vérification de la redirection — 1 h (après 5.3)
-- [ ] TRA-896 5.5 Nettoyer le dépôt : `target.legacy.env`, input `legacy`, ADR de sortie — tier/3, 1 pt (après 5.4)
-- [ ] TRA-897 5.6 Action de Raphael : rotation de la clé CI — 1 h (après 5.4)
-- [ ] TRA-898 5.7 [P] Retirer `deploy/ci-runner/` — tier/3, 1 pt (après 1.3 ; indépendant du reste)
-- [ ] TRA-899 5.8 Action de Raphael : supprimer la machine des runners Hetzner et désinscrire les runners dans GitHub — 1 h (après 1.3)
+Réécrite le 2026-12-01. Livrable seul : les nœuds matérialisés sur l'ancien serveur jusqu'au dernier passage sont
+dans le dépôt et sur le nouveau serveur, le dépôt ne nomme plus l'ancien serveur, l'ADR consigne la sortie. Plus
+de redirection 308 ni de fenêtre de recouvrement : l'app n'est que sur TestFlight et les testeurs installent la
+nouvelle build (4.3, 6.3) ; l'ami coupe et nettoie à son rythme, et rien de notre côté n'en dépend.
+
+- [ ] TRA-? 5.1 Dernier passage du rapatriement public, puis union vers le nouveau serveur — tier/2, 1 pt (après 3.2, 4.1, 4.3)
+- [ ] TRA-892 5.2 Action facultative de Raphael : prévenir l'ami que Track1 quitte son serveur — 30 min (après 5.1)
+- [ ] TRA-895 5.3 Action facultative de Raphael : laisser l'ami couper et nettoyer à son rythme — 15 min (après 5.2 ; ne bloque rien)
+- [ ] TRA-896 5.4 Écrire l'ADR de sortie et verrouiller l'absence de l'ancien serveur dans le dépôt — tier/3, 1 pt (après 5.1)
+
+Supprimées le 2026-12-01 : TRA-893 (ex-5.2, fenêtre de recouvrement — sans redirection à préparer ni état à
+synchroniser, elle ne protège plus rien de nôtre ; la durée de vie des anciens builds dépend de l'ami, pas de
+nous), TRA-894 (ex-5.3, dernier rapatriement SSH — remplacé par 5.1), TRA-897 (ex-5.6, rotation de la clé CI —
+l'ancienne clé n'existe plus, la nouvelle naît en 2.6). TRA-898 et TRA-899 (ex-5.7, 5.8) passent en Partie 1
+(1.10, 1.11).
 
 ### Partie 6 — Identité de l'app
 
@@ -370,20 +385,22 @@ Livrable seul, indépendant du serveur ; à faire avant d'inviter des testeurs e
 
 ### Ordre d'attaque
 
-1. Vague A, sessions parallèles sans fichier commun : 1.1, 1.3, 1.4, 1.5, 1.6, 1.7, 2.1, 2.2. Raphael : 2.6
-   (DNS GoDaddy, serveur Hetzner avec le cloud-init de 2.1 dès qu'il est mergé), 6.1.
-2. Vague B : 1.2 (après 1.1, 1.3), 1.8 (après 1.1), 2.3 (après 1.1, 2.2), 3.2 (après 1.1), 5.7 (après 1.3),
-   6.2 (après 6.1). Raphael : 5.8, TRA-816 via `pull-cache` réactivé.
-3. Vague C : 2.4 (après 1.8), 3.3 (après 3.2). Raphael : fin de 2.6 (provision).
-4. Vague D : 3.4 (après 3.3), 2.5 (après 2.3, 2.4, 3.3). Raphael : 3.5, puis 3.6.
-5. Vague E : 4.1, 4.2 (après 3.6). Raphael : 4.3, 5.1, 6.3. Puis 4.4 et 4.5, un à la fois.
-6. Vague F, trois semaines ou plus : 5.2.
-7. Vague G, Raphael : 5.3, 5.4, 5.6. Puis 5.5.
+État au 2026-12-01 : 1.1, 1.5, 1.6 Done ; 1.3 (#769), 1.4, 1.7 en PR ; 1.8, 2.1, 2.2 en cours.
 
-Total : 23 tâches de code (39 pts) et 12 actions de Raphael (≈ 17 h). Chemin critique : 1.1 → 2.3 → 2.6 →
-3.3 → 3.4 → 3.5 → 3.6 → 4.1 → 4.3 → trois semaines → 5.3 → 5.4. Voisinage : TRA-816 et TRA-817 (plan
-contenu-fr, Partie 5) utilisent `pull-cache` et `sync-genre-cache` : 1.1, 1.2 et 1.3 ne changent pas leurs
-commandes, seulement l'origine de l'hôte et le runner.
+1. Vague A, tout de suite : 1.2 (après 1.1, 1.3), 1.9 (après 1.3, puis 1.2 ou avant, jamais en même temps),
+   3.1, 2.3 (après 2.2), 2.4 (après 1.8). Raphael : 1.11 (urgent), début de 2.6 (DNS, serveur Hetzner avec le
+   cloud-init de 2.1 dès qu'il est mergé), 6.1.
+2. Vague B : 1.10 (après 2.1), 3.2 (après 3.1), 2.5 (après 2.3, 2.4, 3.1), 6.2 (après 6.1). Raphael : fin de 2.6
+   (clés, provision).
+3. Vague C, Raphael : 3.3 (après 2.4, 2.6, 3.2, 1.7, 1.8).
+4. Vague D : 4.1, 4.2 (après 3.3). Raphael : 4.3, 6.3. Puis 4.4 seul.
+5. Vague E : 5.1 (après 4.3), puis 5.4 ; Raphael, s'il le veut : 5.2, puis 5.3 au rythme de l'ami.
+
+Total : 21 tâches de code (36 pts), 2 tâches données (3.2, 5.1) et 8 actions de Raphael (≈ 10 h, dont 1 h
+facultative). Chemin critique : 2.3 → 2.6 → 3.3 → 4.1 → 4.3 → 5.1 ; en parallèle 3.1 → 3.2 → 3.3. Voisinage :
+TRA-817 (plan contenu-fr) dépend de TRA-816 ; `pull-cache` et `sync-genre-cache` gardent leurs commandes, ils ne
+visent l'ancien serveur que jusqu'à 4.1 et échouent d'ici là à l'étape SSH, faute de clé qu'il accepte
+(sans effet).
 
 ## Risques
 
