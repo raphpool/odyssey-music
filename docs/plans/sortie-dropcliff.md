@@ -6,6 +6,13 @@ dropcliffs d'un ami ». Les six décisions ont été tranchées par Raphael le 2
 plan est figé et ses tickets sont créés : projet Linear [P-TRA-19](https://linear.app/workspaceperso/project/sortir-track1-de-linfrastructure-dropcliff-67a1802e1efc), un jalon par partie. TRA-816 et TRA-817 existent
 déjà : ils sont référencés, pas dupliqués.
 
+**Révision du 2026-12-01.** Quatre faits vérifiés ce jour-là renversent une partie du plan : personne n'a accès
+à l'ancien serveur (pas même la CI), son API publique rend les nœuds complets, les états serveur se reconstruisent
+sans lui, et les runners Hetzner sont en ligne, pas éteints. La copie d'états serveur à serveur, le rapatriement
+par SSH, la redirection 308 et la rotation de l'ancienne clé CI disparaissent ; le rapatriement passe par l'API
+publique (D8, Partie 3) et le retrait des runners est avancé en Partie 1. Les fiches supprimées sont listées
+dans le découpage.
+
 ## Problème
 
 La prod d'Odyssey / Track1 tourne sur un droplet DigitalOcean (`root@46.101.167.241`, « dropcliffs ») partagé
@@ -14,10 +21,16 @@ possédons pas : la route `/api/odyssey/` vit dans `projects/dropcliffs/deploy/n
 et un déploiement de ce dépôt l'a déjà effacée le 2026-05-14. Notre `deploy/deploy-server.sh` ne peut que
 vérifier qu'elle existe (`grep "location /api/odyssey" /etc/nginx/sites-enabled/dropcliffs`, l.207).
 
-Trois états n'existent que sur cette machine : `/etc/odyssey-music.env` (clés Gemini, Tavily, Firecrawl, APNs ;
+Trois états vivent sur cette machine : `/etc/odyssey-music.env` (clés Gemini, Tavily, Firecrawl, APNs ;
 écrit une fois par `deploy/bootstrap-env.sh`), `/var/lib/track1-mobile` (registre des générations et abonnés
 push) et les nœuds matérialisés à la demande dans `/opt/odyssey-music/cache` (environ 209 au 2026-11-23, objet
-de TRA-816). Le seul accès est le secret GitHub `DEPLOY_SSH_KEY` ; le Mac de Raphael n'a aucune clé.
+de TRA-816). **Personne n'a accès à cette machine** (fait du 2026-12-01) : le serveur est à l'ami, Raphael n'a
+jamais eu de clé, et le secret GitHub `DEPLOY_SSH_KEY` n'existe plus (seul `CLAUDE_CODE_OAUTH_TOKEN` reste ;
+dernier déploiement réussi le 2026-10-24 à 20:18Z, tous les suivants échouent à « Set up SSH » sur une clé
+vide). Raphael ne demandera pas d'accès à l'ami. Aucun des trois états n'exige pourtant cet accès : les clés
+d'API sont dans le `.env` local de Raphael, il crée une nouvelle clé APNs, `/var/lib/track1-mobile` n'a rien à
+migrer (générations gardées 24 h, l'app native n'enregistre aucun jeton push), et les nœuds se lisent par l'API
+publique (`GET /api/odyssey/node/<slug>`, D8).
 
 L'adresse de la prod est écrite en dur à une douzaine d'endroits : cinq scripts (`deploy/deploy-server.sh`,
 `deploy/bootstrap-env.sh`, `deploy/pull-cache.sh`, `deploy/sync-genre-cache.sh`, `scripts/deploy-web.sh`),
@@ -28,10 +41,16 @@ MusicBrainz), `scripts/verify-e2e.sh`, les docs, et les identifiants d'app `com.
 Deux faits supplémentaires, trouvés pendant la cartographie, pèsent sur le plan :
 
 - **Aucun chemin de déploiement ne fonctionne aujourd'hui.** Les workflows `deploy`, `pull-cache`,
-  `sync-genre-cache` et `top-up-genres` ciblent `runs-on: [self-hosted, linux]`, et ces runners sont éteints
-  depuis le 2026-10-24 (`.github/workflows/ci.yml` l.38-39, `enable-workflows.yml` l.8-9 : « enabling them
-  would only queue jobs forever »). Sans clé sur le Mac, personne ne peut déployer ni rapatrier le cache : c'est
-  ce qui bloque TRA-816. Raphael a tranché : plus jamais de runner auto-hébergé, le dépôt est public (D-R5).
+  `sync-genre-cache` et `top-up-genres` ciblaient `runs-on: [self-hosted, linux]`. *Correction du 2026-12-01* :
+  les huit runners Hetzner `odyssey-linux-1..8` sont **en ligne** (seul le runner Mac est hors ligne), et
+  `deploy.yml` tournait à chaque push sur `main` (runner-7, runner-8) ; ce qui échoue depuis le 2026-10-24,
+  c'est l'étape « Set up SSH », sur une clé vide. Les commentaires des workflows qui disent ces runners « off
+  since 2026-10-24 » sont faux. Sans clé nulle part, personne ne peut déployer ni rapatrier le cache par SSH :
+  c'est ce qui bloque TRA-816. Raphael a tranché : plus jamais de runner auto-hébergé, le dépôt est public
+  (D-R5) ; TRA-870 (#769) a passé les quatre workflows sur `ubuntu-latest` et gelé `deploy.yml` derrière
+  `vars.DEPLOY_ENABLED`. Des runners en ligne, enregistrés sur un dépôt public, restent une surface d'attaque
+  (une PR de fork peut réécrire `runs-on` dans sa propre copie du workflow) : leur retrait est avancé en
+  Partie 1 (1.10, 1.11).
 - **Le serveur dépend d'un pont yt-dlp qui n'est pas dans notre dépôt.** `src/stream.ts:37` appelle
   `http://127.0.0.1:18889/download/:videoId` (`YTDLP_BRIDGE_URL`, `src/config.ts:34`) ; l'ADR
   `docs/adr/2026-05-19-stream-bridge.md` parle d'un pont « deployment-specific ». `deploy-server.sh` installe
@@ -49,16 +68,19 @@ Deux faits supplémentaires, trouvés pendant la cartographie, pèsent sur le pl
 - **D-R3 — Identifiants de bundle renommés maintenant : `studio.ciree.track1`,
   `studio.ciree.track1.development`, `studio.ciree.track1.preview`.** Partie 6. Écarté : garder
   `com.dropcliffs.*` (gratuit aujourd'hui, mais l'identifiant d'une app publiée ne change jamais).
-- **D-R4 — Le compte DigitalOcean est à l'ami.** L'ancien serveur n'est atteint que par la clé CI
-  `DEPLOY_SSH_KEY` : les tâches 3.4 (`migrate-state.yml`) et 4.4 (input `legacy` de `pull-cache.yml`) sont
-  nécessaires. Écarté : rien, c'est un constat.
+- **D-R4 — Le compte DigitalOcean est à l'ami, et personne n'a accès au serveur (révisé le 2026-12-01).**
+  Ni Raphael (jamais eu de clé) ni la CI (`DEPLOY_SSH_KEY` supprimé) ; Raphael ne demandera pas d'accès. Rien
+  ne sort de l'ancien serveur autrement que par son API publique en lecture (D8). Les anciennes tâches 3.2 à
+  3.5 (`migrate-state`), 4.4 (input `legacy` de `pull-cache.yml`), 5.3 (rapatriement SSH) et 5.6 (rotation
+  de l'ancienne clé) sont supprimées. Écarté : demander un accès à l'ami (dépendance que Raphael refuse).
 - **D-R5 — Plus jamais de runner auto-hébergé : le dépôt est public, tous les workflows tournent sur les
   runners hébergés GitHub.** Les quatre workflows Node encore en `[self-hosted, linux]` (`deploy.yml`,
-  `pull-cache.yml`, `sync-genre-cache.yml`, `top-up-genres.yml`) passent sur `ubuntu-latest` ; le nouveau
-  `migrate-state.yml` y naît. Les workflows iOS (`ios-ci.yml`, `ios-testflight.yml`) sont **déjà** sur l'image
+  `pull-cache.yml`, `sync-genre-cache.yml`, `top-up-genres.yml`) passent sur `ubuntu-latest` (TRA-870, #769).
+  Les workflows iOS (`ios-ci.yml`, `ios-testflight.yml`) sont **déjà** sur l'image
   hébergée `macos-26` (TRA-705, TRA-787), avec Xcode épinglé `26.4.1 (17E202)` : rien à changer, seulement un
-  risque à suivre (R7). `deploy/ci-runner/` et la machine des runners Hetzner sont retirés (5.7, 5.8). Écarté :
-  rallumer les runners Hetzner (coût fixe, maintenance, machine à nous exposée par un dépôt public).
+  risque à suivre (R7). `deploy/ci-runner/` et la machine des runners Hetzner sont retirés (1.10, 1.11) dès que
+  TRA-870 est mergé : les runners sont en ligne (fait du 2026-12-01). Écarté : garder les runners Hetzner
+  (coût fixe, maintenance, machine à nous exposée par un dépôt public).
 - **D-R6 — L'écoute audio de la page web est abandonnée.** Pas de pont yt-dlp à nous : le lecteur web,
   `/stream/`, `/resolve/`, le résolveur YouTube, `YTDLP_BRIDGE_URL`, l'installation yt-dlp/ffmpeg et le
   `stream-cache` sont retirés proprement (1.6, 1.7, 1.8), l'ADR du pont est clos par un ADR de retrait.
@@ -127,6 +149,32 @@ Deux faits supplémentaires, trouvés pendant la cartographie, pèsent sur le pl
 - Format des plans et des tickets : `docs/plans/track1-contenu-fr.md` (branche `claude/plan-contenu-fr`),
   `.claude/skills/delivery-process/references/ticket-template.md` et `tiers.md`. `deploy/`, `.github/` et
   `scripts/deploy-*` sont des `sensitivePath` : tier/3 automatique, PR ≤ 200 lignes.
+
+Acquis ajoutés le 2026-12-01 (sur `origin/main` 59498967) :
+
+- `GET https://dropcliffs.com/api/odyssey/node/<slug encodé>` rend `{ source, node }` (testé sur
+  `track:idioteque--radiohead` : HTTP 200, mêmes champs qu'un nœud du dépôt, sauf `_metrics`, facultatif — 1 293
+  des 1 600 nœuds du dépôt n'en ont pas — et `l10n`, retiré par `withoutL10n`). La route ne lit que le cache :
+  404 `not cached` sinon, jamais de matérialisation (`src/server.ts` l.307-325) ; elle appelle
+  `imageService.warm` (effet de bord côté ami : mise en file des pochettes manquantes, comme pour tout visiteur).
+- `GET https://dropcliffs.com/api/odyssey/data.json` rend la projection `GraphProjection` (`src/graph.ts`
+  l.63-80) : `nodes[].id` est le slug de chaque nœud en cache, et les genres orphelins écartés de `nodes` sont
+  listés dans `quarantine[].id` (l.129-142). C'est par elle que les 209 nœuds absents du dépôt ont été comptés le
+  2026-11-23.
+- `scripts/ci/pull-cache-validate.ts` (TRA-493) classe un dossier `nodes/<type>/<body>.json` contre
+  `cache/nodes/` (`new`, `changed`, `same`, `superseded`, `tombstoned`), valide chaque `new` comme donnée non
+  fiable (taille ≤ `MAX_NODE_BYTES`, JSON, `nodePayloadSchema`, chemin ↔ slug, aucun champ que le schéma
+  retirerait, URL nues), puis `auditNodes` ; il n'écrit que `new.txt`, `changed.txt`, `superseded.txt`,
+  `tombstoned.txt` sous `--out-dir`, et exporte `main(argv)`. `deploy/pull-cache.sh` l.71-87 copie ensuite les
+  seuls `new`, sans jamais écraser.
+- Le format disque d'un nœud est `JSON.stringify(node, null, 2)` suivi d'un saut de ligne (`jsonText`,
+  `src/cache.ts:829`, non exporté).
+- `deploy/target.env` est sur `main` depuis a702ed88 (TRA-868) ; `git show a702ed88:deploy/target.env` rendra
+  toujours l'ancienne cible, même après la bascule (4.1).
+- `deploy.yml` est gelé par `if: vars.DEPLOY_ENABLED == 'true'` (l.34, #769) ; ses commentaires l.28-30 et
+  l.35-36, comme ceux de `pull-cache.yml:36`, `sync-genre-cache.yml:31`, `top-up-genres.yml:60`, disent les
+  runners « off since 2026-10-24 » et attribuent l'échec du 2026-11-30 à l'absence de runner : faux (F4 du
+  2026-12-01, voir Problème).
 
 ## Décisions d'archi
 
