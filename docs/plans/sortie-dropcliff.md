@@ -99,7 +99,7 @@ Deux faits supplémentaires, trouvés pendant la cartographie, pèsent sur le pl
 - Reconstruire un pont yt-dlp ou une autre source audio pour la page web (D-R6).
 - Publier sur l'App Store, changer le compte Apple Developer (déjà à Raphael).
 - Modifier quoi que ce soit dans le dépôt dropcliffs. Toute demande à l'ami est une action de Raphael, écrite
-  comme telle (5.1).
+  comme telle, et facultative depuis le 2026-12-01 (5.2, 5.3).
 - Traduire ou enrichir les nœuds rapatriés (TRA-817, plan contenu-fr).
 
 ## Cartographie (acquis vérifiés le 2026-11-30 sur `origin/main` d64d2986)
@@ -352,7 +352,7 @@ pour les anciens builds.
 - [ ] TRA-887 4.1 Basculer `deploy/target.env` sur le nouveau serveur — tier/3, 1 pt (après 3.3)
 - [ ] TRA-888 4.2 [P] Pointer le user-agent MusicBrainz sur `track1.ciree.studio` — tier/2, 1 pt (après 2.6)
 - [ ] TRA-889 4.3 Action de Raphael : `TRACK1_API_BASE_URL` sur le nouveau domaine, build TestFlight, vérification sur iPhone — 1 h (après 4.1)
-- [ ] TRA-891 4.4 Dégeler `deploy.yml` — tier/3, 1 pt (après 4.1, un jour où Raphael regarde le run)
+- [ ] TRA-891 4.4 Action de Raphael : dégeler `deploy.yml` par la variable `DEPLOY_ENABLED` — 30 min (après 4.1, un jour où il regarde le run)
 
 Supprimée le 2026-12-01 : TRA-890 (ex-4.4, input `legacy` de `pull-cache.yml`) — plus de lecture SSH de
 l'ancien serveur ; le dernier passage (5.1) lit l'API publique.
@@ -367,7 +367,7 @@ nouvelle build (4.3, 6.3) ; l'ami coupe et nettoie à son rythme, et rien de not
 - [ ] TRA-? 5.1 Dernier passage du rapatriement public, puis union vers le nouveau serveur — tier/2, 1 pt (après 3.2, 4.1, 4.3)
 - [ ] TRA-892 5.2 Action facultative de Raphael : prévenir l'ami que Track1 quitte son serveur — 30 min (après 5.1)
 - [ ] TRA-895 5.3 Action facultative de Raphael : laisser l'ami couper et nettoyer à son rythme — 15 min (après 5.2 ; ne bloque rien)
-- [ ] TRA-896 5.4 Écrire l'ADR de sortie et verrouiller l'absence de l'ancien serveur dans le dépôt — tier/3, 1 pt (après 5.1)
+- [ ] TRA-896 5.4 Écrire l'ADR de sortie et verrouiller l'absence de l'ancien serveur dans le dépôt — tier/2, 1 pt (après 5.1)
 
 Supprimées le 2026-12-01 : TRA-893 (ex-5.2, fenêtre de recouvrement — sans redirection à préparer ni état à
 synchroniser, elle ne protège plus rien de nôtre ; la durée de vie des anciens builds dépend de l'ami, pas de
@@ -393,11 +393,11 @@ Livrable seul, indépendant du serveur ; à faire avant d'inviter des testeurs e
 2. Vague B : 1.10 (après 2.1), 3.2 (après 3.1), 2.5 (après 2.3, 2.4, 3.1), 6.2 (après 6.1). Raphael : fin de 2.6
    (clés, provision).
 3. Vague C, Raphael : 3.3 (après 2.4, 2.6, 3.2, 1.7, 1.8).
-4. Vague D : 4.1, 4.2 (après 3.3). Raphael : 4.3, 6.3. Puis 4.4 seul.
+4. Vague D : 4.1, 4.2 (après 3.3). Raphael : 4.3, 6.3. Puis 4.4 (variable), seul.
 5. Vague E : 5.1 (après 4.3), puis 5.4 ; Raphael, s'il le veut : 5.2, puis 5.3 au rythme de l'ami.
 
-Total : 21 tâches de code (36 pts), 2 tâches données (3.2, 5.1) et 8 actions de Raphael (≈ 10 h, dont 1 h
-facultative). Chemin critique : 2.3 → 2.6 → 3.3 → 4.1 → 4.3 → 5.1 ; en parallèle 3.1 → 3.2 → 3.3. Voisinage :
+Total : 20 tâches de code (35 pts), 2 tâches données (3.2, 5.1) et 9 actions de Raphael (≈ 11 h, dont 45 min
+facultatives). Chemin critique : 2.3 → 2.6 → 3.3 → 4.1 → 4.3 → 5.1 ; en parallèle 3.1 → 3.2 → 3.3. Voisinage :
 TRA-817 (plan contenu-fr) dépend de TRA-816 ; `pull-cache` et `sync-genre-cache` gardent leurs commandes, ils ne
 visent l'ancien serveur que jusqu'à 4.1 et échouent d'ici là à l'étape SSH, faute de clé qu'il accepte
 (sans effet).
@@ -1531,38 +1531,34 @@ tier/3 — mise en service d'une prod, secrets.
   un store vide ne perd rien.
 ```
 
-### TRA-887 (4.1) — Basculer `deploy/target.env` sur le nouveau serveur, garder l'ancien dans `deploy/target.legacy.env`
+### TRA-887 (4.1) — Basculer `deploy/target.env` sur le nouveau serveur
 
 ```markdown
 ## Contexte
-Le nouveau serveur sert tout (3.6). Ce ticket fait du nouveau serveur la cible par défaut du dépôt : trois
-lignes changent, et l'ancien serveur reste nommé dans un fichier distinct pour le dernier rapatriement (5.3).
-C'est la preuve de D1 : changer de serveur est une PR de trois lignes. Plan :
+Le nouveau serveur sert tout (3.3). Ce ticket fait du nouveau serveur la cible par défaut du dépôt : trois
+lignes changent. C'est la preuve de D1 : changer de serveur est une PR de trois lignes. Simplifié le
+2026-12-01 : plus de `deploy/target.legacy.env`, aucune tâche ne lit plus l'ancien serveur par SSH ; le dernier
+passage public (5.1) relit l'ancienne cible dans l'historique (`git show a702ed88:deploy/target.env`). Plan :
 docs/plans/sortie-dropcliff.md#partie-4.
 
 ## Portée
 Fichiers à modifier :
 - `deploy/target.env` — les valeurs de `deploy/target.next.env`
-- `test/deploy-target.test.ts` — accepte un fichier `deploy/target.legacy.env` facultatif au même format et
-  vérifie qu'il nomme un hôte différent de `target.env`
-Fichiers à créer :
-- `deploy/target.legacy.env` — les anciennes valeurs (`root@46.101.167.241`, `https://dropcliffs.com`,
-  `/opt/dropcliffs/labs/odyssey`), commentaire d'en-tête : « ancien serveur, supprimé à la coupure (5.5) »
+- `test/deploy-target.test.ts` — vérifie que `deploy/target.next.env` n'existe plus
 Fichiers à supprimer :
 - `deploy/target.next.env`
 Hors-scope explicite :
-- Les workflows (4.4, 4.5), `src/config.ts` (4.2), les docs.
+- Les workflows (4.4), `src/config.ts` (4.2), les docs.
 
 ## Contrat
 Après merge, `bash deploy/pull-cache.sh`, `bash deploy/deploy-server.sh`, `bash scripts/deploy-web.sh` et
-`bash deploy/sync-genre-cache.sh` visent le nouveau serveur sans argument ; `ODYSSEY_TARGET_FILE=deploy/target.legacy.env`
-vise l'ancien.
+`bash deploy/sync-genre-cache.sh` visent le nouveau serveur sans argument, comme les trois workflows SSH (1.2).
 
 ## Critères d'acceptation
-- [ ] `deploy/target.env` nomme le nouveau serveur ; `deploy/target.legacy.env` nomme l'ancien ;
-      `deploy/target.next.env` n'existe plus ; `test/deploy-target.test.ts` vérifie les trois faits.
-- [ ] L'assertion d'absence de littéraux de `test/deploy-target.test.ts` tolère `deploy/target.legacy.env` et
-      rien d'autre.
+- [ ] `deploy/target.env` nomme le nouveau serveur ; `deploy/target.next.env` n'existe plus ;
+      `test/deploy-target.test.ts` vérifie les deux faits.
+- [ ] L'assertion d'absence de littéraux de `test/deploy-target.test.ts` ne tolère aucun fichier : plus aucun
+      `46.101.167.241`, `dropcliffs.com` ni `/opt/dropcliffs` sous `deploy/`.
 - [ ] Après merge, Raphael lance `bash deploy/deploy-server.sh` depuis `main` sans variable : la fumée finale du
       script vise `https://track1.ciree.studio/api/odyssey/health` et passe (lien du terminal dans la PR).
 - [ ] `npm run check` est vert.
@@ -1575,7 +1571,7 @@ vise l'ancien.
 tier/3 — `deploy/` ; c'est la bascule de prod du dépôt. Relecture humaine du diff (trois lignes).
 
 ## Notes d'implémentation
-- Ne pas merger avant que 3.6 ait prouvé le nouveau serveur ; ne pas merger en même temps que 4.5 (R10).
+- Ne pas merger avant que 3.3 ait prouvé le nouveau serveur ; ne pas merger en même temps que 4.4 (R10).
 ```
 
 ### TRA-888 (4.2) — Pointer le user-agent MusicBrainz sur le nouveau domaine
@@ -1652,246 +1648,172 @@ tier/3 — réglage de prod de l'app distribuée.
   serveur.
 ```
 
-### TRA-890 (4.4) — Ajouter l'input booléen `legacy` à `pull-cache.yml`
+### TRA-891 (4.4) — Action de Raphael : dégeler `deploy.yml`
 
 ```markdown
 ## Contexte
-Après 4.1, `pull-cache.yml` vise le nouveau serveur. Le dernier rapatriement (5.3) doit lire l'ancien, nommé
-par `deploy/target.legacy.env`. Les tests interdisent toute valeur d'hôte dérivée d'un input texte ; un booléen
-qui choisit entre deux fichiers committés respecte la règle. Plan : docs/plans/sortie-dropcliff.md#partie-4.
+`deploy.yml` tourne sur `ubuntu-latest` et n'a jamais été désactivé dans l'onglet Actions ; #769 (1.3) l'a gelé
+par `if: vars.DEPLOY_ENABLED == 'true'`, épinglé par `test/native-ci-triggers.test.ts` l.219-221. Son premier
+run vert depuis le 2026-10-24 déploiera tout `main` : il ne doit viser que le nouveau serveur, déjà déployé à la
+main avec le même `main` (3.3), désormais cible par défaut (4.1), avec la clé CI de 2.6. Ce ticket le dégèle en
+créant la variable, sans changer le workflow. Plan : docs/plans/sortie-dropcliff.md#partie-4 (D7, risque R10).
+**Action de Raphael** : droits d'administration du dépôt GitHub, un jour où il peut regarder le run.
 
 ## Portée
-Fichiers à modifier :
-- `.github/workflows/pull-cache.yml` — input `legacy` (booléen, défaut `false`) ; l'étape `Read deployment
-  target` lit `deploy/target.legacy.env` quand `legacy` est vrai ; `ODYSSEY_TARGET_FILE` posé en conséquence
-  pour l'étape `bash deploy/pull-cache.sh`
-- `test/pull-cache-workflow.test.ts` — nouveaux cas
-- `test/sync-genre-cache-workflow.test.ts` — l'assertion d'identité de l'étape `Read deployment target` (1.2)
-  tolère la variante de `pull-cache.yml` ou se limite aux deux autres workflows (choisir et commenter)
+Aucun fichier du dépôt. Hors-scope explicite : `deploy.yml` (le gel reste, comme interrupteur),
+`enable-workflows.yml`.
+
+## Contrat
+1. GitHub → Settings → Secrets and variables → Actions → Variables : `DEPLOY_ENABLED` = `true`.
+2. `gh workflow run deploy.yml --ref main` ; suivre le run jusqu'au bout.
+3. Pour regeler un jour : supprimer la variable (aucun déploiement sans elle).
+
+## Critères d'acceptation
+- [ ] Le run `deploy` déclenché à l'étape 2 est vert et `https://track1.ciree.studio/api/odyssey/version` rend
+      le SHA de `main`.
+- [ ] Le push suivant sur `main` (hors `paths-ignore`) déclenche un run `deploy` vert.
+- [ ] Le lien des deux runs est dans le ticket.
+
+## Tests attendus
+- aucun en CI ; `test/native-ci-triggers.test.ts` continue d'épingler le gel.
+
+## Tier de risque
+tier/3 — déploiement de prod.
+
+## Notes d'implémentation
+- Décidé le 2026-12-01 : garder le gel de #769 comme interrupteur et le lever par la variable, plutôt que
+  retirer le `if:` par une PR tier/3 — l'interrupteur resservira au prochain changement de serveur.
+- Ne rien merger d'autre sur `main` pendant le premier run.
+```
+
+### TRA-? (5.1) — Dernier passage du rapatriement public, puis union vers le nouveau serveur
+
+```markdown
+## Contexte
+Entre 3.2 et le moment où plus aucun ancien build n'appelle `dropcliffs.com`, des nœuds ont pu être matérialisés
+sur l'ancien serveur. Après 4.3 (la build courante parle au nouveau serveur), ce ticket les rapatrie par le même
+script que 3.2, contre l'API publique de l'ancienne prod, puis pousse l'union vers le nouveau serveur par le
+canal existant `sync-genre-cache`. Ensuite, plus rien de notre côté ne dépend de l'ancien serveur. Il remplace
+l'ancien 5.3 (TRA-894, rapatriement SSH). Plan : docs/plans/sortie-dropcliff.md#partie-5 (D6, D8 ; R6, R12).
+
+## Portée
+Fichiers créés par la PR : `cache/nodes/<type>/<body>.json`, ajouts uniquement.
 Hors-scope explicite :
-- `deploy/pull-cache.sh`, `scripts/ci/pull-cache-pr.sh`, `deploy.yml`, `sync-genre-cache.yml`.
+- Tout code, toute modification ou suppression dans `cache/`.
+- L'ancien serveur au-delà de `data.json` et `/node/<slug>`.
 
 ## Contrat
-`inputs.legacy` booléen ; `ODYSSEY_TARGET_FILE` vaut `deploy/target.legacy.env` ou `deploy/target.env`, choisi
-par un `if` shell sur une variable d'environnement, jamais par interpolation d'un input dans un `run:`. La PR
-créée par `scripts/ci/pull-cache-pr.sh` reste identique.
+1. `git checkout main && git pull` (4.1 mergé : `deploy/target.env` nomme le nouveau serveur).
+2. `git show a702ed88:deploy/target.env > <scratch>/old-target.env`.
+3. Noter `curl -s <origine>/api/odyssey/data.json | jq '(.nodes | length) + (.quarantine // [] | length)'` pour
+   l'ancienne et la nouvelle origine.
+4. Aperçu : `ODYSSEY_TARGET_FILE=<scratch>/old-target.env npx tsx scripts/pull-public-nodes.ts --out-dir <scratch>/out`.
+5. Si `new` est vide : le noter dans le ticket avec le rapport et s'arrêter là. Sinon `--apply`,
+   `npm run check`, `npm run audit:cache`, PR `chore(cache): …` avec `Refs TRA-…`, merge.
+6. `gh workflow run sync-genre-cache.yml --ref main -f apply=true` ; attendre le run.
+7. Recompter les nœuds du nouveau serveur (commande de l'étape 3).
 
 ## Critères d'acceptation
-- [ ] L'input est booléen ; aucun `${{ inputs.legacy }}` dans un corps `run:` ; l'assertion « aucune input ne
-      pilote le transfert » est précisée pour tolérer ce choix entre deux fichiers committés et rien d'autre.
-- [ ] Le bloc shell, exécuté par le test, choisit le bon fichier pour `true` et `false`.
-- [ ] `npm run check` est vert.
+- [ ] Le diff de la PR ne contient que des ajouts sous `cache/nodes/` ; le rapport (décomptes, égalité, refus
+      avec raison) est dans le corps de la PR ou dans le ticket si rien n'est nouveau.
+- [ ] Le run `sync-genre-cache` avec `apply` est vert, fumées `/health` et `/version` comprises.
+- [ ] Le nombre de nœuds du nouveau serveur après l'étape 6 est supérieur ou égal à celui de l'ancien à
+      l'étape 3 (si l'ancien répond encore ; sinon le noter avec la date).
+- [ ] `npm run check` et `npm run audit:cache` sont verts.
 
 ## Tests attendus
-- unitaire : `test/pull-cache-workflow.test.ts`.
-- intégration : 5.3.
+- aucun nouveau test ; rapport, nombres et liens de PR et de run dans le ticket.
 
 ## Tier de risque
-tier/3 — `.github/`.
+tier/2 — ajouts au cache validés ; l'écriture sur la prod passe par le canal existant `sync-genre-cache`.
 
 ## Notes d'implémentation
-- Supprimé en 5.5 avec `deploy/target.legacy.env`.
-```
-
-### TRA-891 (4.5) — Réactiver `deploy.yml`
-
-```markdown
-## Contexte
-`deploy.yml` tourne déjà sur `ubuntu-latest` (1.3) mais est resté désactivé : son premier run depuis le
-2026-10-24 déploie tout `main`, et il ne devait viser que le nouveau serveur, déjà déployé à la main avec le
-même `main` (3.6) et désormais cible par défaut (4.1). Ce ticket le réactive. Plan :
-docs/plans/sortie-dropcliff.md#partie-4 (D7, risque R10).
-
-## Portée
-Fichiers à modifier :
-- `.github/workflows/enable-workflows.yml` — l.32 : ajouter `deploy.yml` ; commentaire mis à jour
-- `test/native-ci-triggers.test.ts` — la liste réactivée passe à dix et n'exclut plus que `ios-testflight.yml`
-Hors-scope explicite :
-- `deploy.yml` lui-même, `sync-genre-cache.yml`, `top-up-genres.yml`.
-
-## Contrat
-`enable-workflows.yml` énumère `deploy.yml` ; `paths-ignore`, `concurrency` et les étapes de `deploy.yml` sont
-inchangés (`test/main-push-paths.test.ts` les épingle).
-
-## Critères d'acceptation
-- [ ] Le run `deploy` déclenché par le merge de cette PR est vert et
-      `https://track1.ciree.studio/api/odyssey/version` rend le SHA du merge.
-- [ ] `test/native-ci-triggers.test.ts`, `test/main-push-paths.test.ts` passent.
-- [ ] `npm run check` est vert.
-
-## Tests attendus
-- unitaire : les fichiers cités.
-- intégration : le run de déploiement du merge, lien dans la PR.
-
-## Tier de risque
-tier/3 — `.github/`, déploiement de prod.
-
-## Notes d'implémentation
-- Merger seul, un jour où Raphael peut regarder le run ; ne pas enchaîner avec un autre merge sur `main`.
-- Si `enable-workflows` ne suffit pas, Raphael clique « Enable workflow » dans l'onglet Actions.
-```
-
-### TRA-892 (5.1) — Action de Raphael : prévenir l'ami et lui demander la redirection 308 à la date de coupure
-
-```markdown
-## Contexte
-L'ancien serveur doit rester tel quel pendant le recouvrement, puis rediriger, puis être nettoyé. Rien de cela
-n'est dans notre dépôt : c'est une demande à l'ami, formulée une fois, avec les trois moments. Plan :
-docs/plans/sortie-dropcliff.md#partie-5 (décision D2, risque R5).
-**Action de Raphael** : message à l'ami, à envoyer dès que 4.1 est mergé.
-
-## Portée
-Aucun fichier du dépôt.
-
-## Contrat
-Le message tient en trois points :
-1. Maintenant : rien à changer ; `dropcliffs.com/api/odyssey/` et `/labs/odyssey/` doivent rester en place
-   jusqu'à une date de coupure convenue (au plus tôt trois semaines après la build 4.3).
-2. À la coupure : remplacer les deux `location` par `return 308 https://track1.ciree.studio$request_uri;` pendant 90
-   jours, puis supprimer ; arrêter et désactiver `odyssey-server.service` ; supprimer `/opt/odyssey-music`,
-   `/opt/odyssey-music-backups`, `/var/lib/track1-mobile`, `/etc/odyssey-music.env`, le fichier `.p8` et la
-   clé CI de `/root/.ssh/authorized_keys` (empreinte fournie) ; le pont yt-dlp sur le port 18889 s'il ne
-   servait qu'à nous.
-3. Une question : qui a généré `DEPLOY_SSH_KEY` (pour la rotation 5.6).
-
-## Critères d'acceptation
-- [ ] Le message est envoyé ; sa date et le canal sont dans le ticket.
-- [ ] La réponse (date de coupure acceptée, 308 oui/non, réponse à la question) est dans le ticket ; un
-      refus de la 308 est noté comme tel (R5 assumé).
-
-## Tests attendus
-- aucun.
-
-## Tier de risque
-tier/3 — coordination sur la prod.
-
-## Notes d'implémentation
-- 308 plutôt que 301 : les anciens builds font des `POST` sur `/mobile/v1` ; 308 conserve la méthode.
-```
-
-### TRA-893 (5.2) — Action de Raphael : fenêtre de recouvrement, trois semaines minimum
-
-```markdown
-## Contexte
-Les anciens builds TestFlight appellent `dropcliffs.com` ; TestFlight pousse la build 4.3 mais pas
-instantanément. Les deux serveurs tournent en parallèle le temps que les testeurs passent. Plan :
-docs/plans/sortie-dropcliff.md#partie-5 (risque R5).
-**Action de Raphael** : un contrôle par semaine.
-
-## Portée
-Aucun fichier du dépôt.
-
-## Contrat
-Chaque semaine : App Store Connect → TestFlight → testeurs → version installée ; `ssh root@track1.ciree.studio 'grep -c
-/api/odyssey/mobile/v1 /var/log/nginx/access.log'` pour voir le trafic mobile arriver. Fin de fenêtre : tous
-les testeurs actifs sont sur la build 4.3 (ou 6.3) ou plus récente, ou quatre semaines se sont écoulées.
-
-## Critères d'acceptation
-- [ ] Le ticket contient une ligne par semaine : date, testeurs sur l'ancienne build, trafic mobile sur le
-      nouveau serveur.
-- [ ] La date de fin de fenêtre est fixée et communiquée à l'ami (5.1).
-
-## Tests attendus
-- aucun.
-
-## Tier de risque
-tier/2 — observation.
-
-## Notes d'implémentation
-- Les JIT créés par les anciens builds vont sur l'ancien serveur : c'est pour cela que 5.3 existe (R6).
-```
-
-### TRA-894 (5.3) — Action de Raphael : dernier rapatriement depuis l'ancien serveur et union vers le nouveau
-
-```markdown
-## Contexte
-Pendant le recouvrement, les anciens builds ont pu matérialiser des nœuds sur l'ancien serveur. Avant la
-coupure, ils reviennent dans le dépôt par le canal validé, puis l'union part vers le nouveau serveur par le
-canal des migrations. Plan : docs/plans/sortie-dropcliff.md#partie-5 (décision D6, risque R6).
-**Action de Raphael** : la CI (4.4) ou son Mac (D-R4) pour l'ancien serveur ; son Mac pour le nouveau.
-
-## Portée
-Fichiers modifiés par la PR que `pull-cache` ouvre : `cache/nodes/*` uniquement.
-
-## Contrat
-1. `curl -s https://dropcliffs.com/api/odyssey/data.json | jq '.nodes | length'` et la même commande sur le
-   nouveau : noter les deux nombres.
-2. `pull-cache` avec `legacy = true` et `apply = true` (ou `ODYSSEY_TARGET_FILE=deploy/target.legacy.env bash
-   deploy/pull-cache.sh --apply` en local) ; relire la PR brouillon ouverte ; la passer en revue, merger.
-3. `git pull` puis `bash deploy/sync-genre-cache.sh --apply` (vise le nouveau serveur par `deploy/target.env`).
-4. Recompter les nœuds du nouveau serveur.
-
-## Critères d'acceptation
-- [ ] Le nombre de nœuds du nouveau serveur après l'étape 3 est supérieur ou égal à celui de l'ancien à
-      l'étape 1.
-- [ ] La PR de `pull-cache` ne contient que des nœuds nouveaux ou tombstonés (`pull-cache-validate.ts` refuse
-      un nœud changé) ; les quatre nombres sont dans le ticket.
-- [ ] `sync-genre-cache.sh --apply` finit par ses fumées `/health` et `/version` vertes sur le nouveau serveur.
-
-## Tests attendus
-- aucun en CI ; nombres et liens de PR dans le ticket.
-
-## Tier de risque
-tier/3 — écriture sur la prod.
-
-## Notes d'implémentation
+- Si l'ancien serveur ne répond plus (R1), ce ticket se ferme sans PR, le constat et la date dans le ticket.
 - `sync-genre-cache.sh` arrête puis relance `odyssey-server.service` sur la cible et garde une sauvegarde dans
   `/opt/odyssey-music-backups` : c'est le canal attendu, pas un `rsync` direct.
 ```
 
-### TRA-895 (5.4) — Action de Raphael : coupure chez l'ami et vérification de la redirection
+### TRA-892 (5.2) — Action facultative de Raphael : prévenir l'ami que Track1 quitte son serveur
 
 ```markdown
 ## Contexte
-Dernier contact de notre système avec l'ancien serveur. L'ami applique ce que 5.1 a demandé ; Raphael vérifie
-depuis l'extérieur. Plan : docs/plans/sortie-dropcliff.md#partie-5.
-**Action de Raphael** : coordination avec l'ami, à la date fixée en 5.2 et après 5.3.
+Révisé le 2026-12-01 : plus de redirection 308 à demander (l'app n'est que sur TestFlight, les testeurs
+installent la nouvelle build), plus de date de coupure à négocier, plus de clé CI à faire retirer (elle
+n'existe plus). Il reste une courtoisie : dire à l'ami que Track1 ne dépend plus de son serveur, après le
+dernier passage (5.1). Rien de notre côté n'attend sa réponse. Plan : docs/plans/sortie-dropcliff.md#partie-5.
+**Action de Raphael**, facultative : un message à l'ami.
 
 ## Portée
 Aucun fichier du dépôt.
 
 ## Contrat
-1. Confirmer à l'ami que 5.3 est fait et qu'il peut couper.
-2. Après sa confirmation : `curl -sI https://dropcliffs.com/api/odyssey/health` et `curl -sI
-   https://dropcliffs.com/labs/odyssey/`.
-3. Si un appareil a encore une ancienne build : l'ouvrir, vérifier que le catalogue charge (via la 308).
+Le message dit : Track1 tourne désormais sur un serveur à Raphael ; il peut, quand il veut, arrêter et
+désactiver `odyssey-server.service`, retirer les deux `location` `/api/odyssey/` et `/labs/odyssey/` de son
+nginx, et supprimer `/opt/odyssey-music`, `/opt/odyssey-music-backups`, `/var/lib/track1-mobile`,
+`/etc/odyssey-music.env`, le fichier `.p8`, l'ancienne clé publique CI de `/root/.ssh/authorized_keys` et le
+pont yt-dlp du port 18889 s'il ne servait qu'à nous. Aucune date, aucune redirection demandée.
 
 ## Critères d'acceptation
-- [ ] Les deux `curl` rendent `308` avec un `Location` vers `https://track1.ciree.studio/...` (ou, si l'ami a refusé la
-      redirection, un code 404/502 noté dans le ticket avec la date).
-- [ ] L'ami confirme l'arrêt du service et la suppression des chemins listés en 5.1 ; sa confirmation est dans
-      le ticket.
-- [ ] `ssh root@track1.ciree.studio 'tail -n 50 /var/log/nginx/access.log'` montre toujours du trafic normal après la
-      coupure.
+- [ ] Le message est envoyé ; sa date et le canal sont dans le ticket. (Ou le ticket est fermé en « won't do »
+      si Raphael choisit de ne pas l'envoyer : rien n'en dépend.)
 
 ## Tests attendus
 - aucun.
 
 ## Tier de risque
-tier/3 — coupure de prod.
+tier/1 — courtoisie, aucun effet sur notre prod.
 
 ## Notes d'implémentation
-- Ne rien supprimer côté dépôt avant 5.5 : `deploy/target.legacy.env` sert encore à relire ce qui a été coupé.
+- Ne pas envoyer avant 5.1 : tant que le dernier passage n'est pas fait, une coupure rapide nous ferait perdre
+  les derniers nœuds (R1).
 ```
 
-### TRA-896 (5.5) — Nettoyer le dépôt : `target.legacy.env`, input `legacy`, ADR de sortie
+### TRA-895 (5.3) — Action facultative de Raphael : laisser l'ami couper et nettoyer à son rythme
 
 ```markdown
 ## Contexte
-L'ancien serveur n'existe plus pour nous. Le dépôt retire ce qui le nommait encore et consigne la décision dans
-un ADR. Plan : docs/plans/sortie-dropcliff.md#partie-5.
+Révisé le 2026-12-01 : l'ami coupe et nettoie quand il veut ; nous ne vérifions ni redirection ni suppression,
+puisque rien ne dépend de son serveur après 5.1. Ce ticket ne sert qu'à noter le fait quand il arrive. Plan :
+docs/plans/sortie-dropcliff.md#partie-5.
+**Action de Raphael**, facultative.
 
 ## Portée
-Fichiers à supprimer :
-- `deploy/target.legacy.env`
+Aucun fichier du dépôt.
+
+## Contrat
+Si l'ami signale la coupure, ou si `curl -s -o /dev/null -w '%{http_code}' https://dropcliffs.com/api/odyssey/health`
+cesse de rendre 200 : noter la date et le code dans le ticket.
+
+## Critères d'acceptation
+- [ ] La date de coupure est notée, ou le ticket est fermé sans elle à la fin du projet (« won't do » :
+      rien n'en dépend).
+
+## Tests attendus
+- aucun.
+
+## Tier de risque
+tier/1 — observation.
+
+## Notes d'implémentation
+- Ne pas bloquer la clôture de P-TRA-19 sur ce ticket.
+```
+
+### TRA-896 (5.4) — Écrire l'ADR de sortie et verrouiller l'absence de l'ancien serveur dans le dépôt
+
+```markdown
+## Contexte
+Après 4.1, 4.2 et 5.1, le dépôt n'a plus aucune raison de nommer l'ancien serveur. Ce ticket le verrouille par
+un test et consigne la sortie dans un ADR. Simplifié le 2026-12-01 : il n'y a plus de `target.legacy.env` ni
+d'input `legacy` à retirer. Plan : docs/plans/sortie-dropcliff.md#partie-5.
+
+## Portée
 Fichiers à modifier :
-- `.github/workflows/pull-cache.yml` — retirer l'input `legacy` et la branche de l'étape (4.4)
-- `test/pull-cache-workflow.test.ts`, `test/deploy-target.test.ts` — retirer la tolérance au fichier legacy
-- `docs/server.md` — section « migrer d'un serveur à l'autre » : le fichier legacy devient un exemple, plus un
-  fichier présent
+- `test/deploy-target.test.ts` — assertion d'absence de l'ancien serveur dans les chemins du critère ci-dessous
+- `docs/server.md` — section « migrer d'un serveur à l'autre » : l'ancienne cible se relit par
+  `git show <sha>:deploy/target.env`, citée comme exemple
 Fichiers à créer :
-- `docs/adr/<date>-sortie-dropcliff.md` — contexte, décision (D1 à D6 en résumé), conséquences, liens vers ce
-  plan et les tickets
+- `docs/adr/<date>-sortie-dropcliff.md` — contexte (dont l'absence d'accès à l'ancien serveur), décision (D1 à
+  D9 en résumé), conséquences, liens vers ce plan et les tickets
 Hors-scope explicite :
 - `docs/plans/sortie-dropcliff.md` (reste tel quel, avec ses cases cochées).
 
@@ -1902,67 +1824,30 @@ Aucun nouveau contrat ; après merge, `grep -rn -E "dropcliffs|46\.101\.167\.241
 ## Critères d'acceptation
 - [ ] La commande `grep` ci-dessus ne rend rien (assertion ajoutée à `test/deploy-target.test.ts`, hors
       `docs/adr/`, `docs/plans/`, `mobile/`, `scripts/migrations/`, `scripts/proofs/`).
-- [ ] `pull-cache.yml` n'a plus que l'input `apply` ; ses tests passent.
-- [ ] L'ADR existe, en français, avec la date de la coupure.
+- [ ] L'ADR existe, en français, avec la date du dernier passage (5.1).
 - [ ] `npm run check` est vert.
 
 ## Tests attendus
-- unitaire : `test/deploy-target.test.ts`, `test/pull-cache-workflow.test.ts`.
+- unitaire : `test/deploy-target.test.ts`.
 - intégration : aucune.
 
 ## Tier de risque
-tier/3 — `deploy/`, `.github/`.
+tier/2 — test et documentation ; le test fige une règle sur `deploy/` et `.github/`.
 
 ## Notes d'implémentation
 - `test/mobile/apns-sender.test.ts` garde ses topics littéraux `com.dropcliffs.*` : exclure ce fichier du
   `grep` et le dire dans l'ADR.
+- `scripts/pull-public-nodes.ts` ne contient aucun hôte : il n'a rien à exclure.
 ```
 
-### TRA-897 (5.6) — Action de Raphael : rotation de la clé CI
-
-```markdown
-## Contexte
-`DEPLOY_SSH_KEY` a une provenance inconnue (peut-être générée par l'ami) et sa moitié publique a vécu sur une
-machine qui n'est plus la nôtre. Maintenant que l'ancien serveur est coupé, la clé est remplacée par une paire
-que Raphael génère. Plan : docs/plans/sortie-dropcliff.md#partie-5 (décision D4).
-**Action de Raphael** : poste avec `ssh-agent`, droits d'administration GitHub.
-
-## Portée
-Fichiers à modifier (PR de deux lignes ouverte par Raphael) :
-- `deploy/server/authorized_keys` — ajouter la nouvelle clé publique CI (commentaire `odyssey-ci-deploy
-  <date>`), retirer l'ancienne (`legacy`)
-
-## Contrat
-1. `ssh-keygen -t ed25519 -C odyssey-ci-deploy -f <chemin hors dépôt>` sans phrase de passe (clé de CI).
-2. PR sur `deploy/server/authorized_keys` ; merge ; `bash deploy/provision-server.sh` (applique le fichier).
-3. GitHub → Settings → Secrets → `DEPLOY_SSH_KEY` ← nouvelle clé privée.
-4. Lancer `deploy` et `pull-cache` (sans `apply`) en `workflow_dispatch`.
-5. Supprimer la clé privée du poste, ou la ranger dans le gestionnaire de mots de passe.
-
-## Critères d'acceptation
-- [ ] `ssh root@track1.ciree.studio 'cat /root/.ssh/authorized_keys'` contient la clé de Raphael et la nouvelle clé CI,
-      et plus l'ancienne (comparer l'empreinte notée en 3.5).
-- [ ] Les deux runs de l'étape 4 sont verts.
-- [ ] La date de rotation est dans le ticket.
-
-## Tests attendus
-- aucun en CI ; liens des runs dans le ticket.
-
-## Tier de risque
-tier/3 — secrets de prod.
-
-## Notes d'implémentation
-- Ordre impératif : fichier committé et provision d'abord, secret ensuite, sinon la CI se retrouve sans accès
-  entre les deux.
-```
-
-### TRA-898 (5.7) — Retirer `deploy/ci-runner/`
+### TRA-898 (1.10) — Retirer `deploy/ci-runner/`
 
 ```markdown
 ## Contexte
 `deploy/ci-runner/cloud-init.yaml` et `deploy/ci-runner/setup-runners.sh` décrivent les runners Linux
-auto-hébergés sur Hetzner (TRA-650), éteints depuis le 2026-10-24 et abandonnés pour toujours (D-R5). Rien ne
-les référence hors de ce plan. Ce ticket les supprime. Plan : docs/plans/sortie-dropcliff.md#partie-5.
+auto-hébergés sur Hetzner (TRA-650), abandonnés pour toujours (D-R5). Correction du 2026-12-01 : ils ne sont pas
+éteints, ils sont en ligne ; leur machine disparaît en 1.11, avancé depuis la Partie 5. Rien ne référence ces
+fichiers hors de ce plan. Ce ticket les supprime. Plan : docs/plans/sortie-dropcliff.md#partie-1 (R13).
 
 ## Portée
 Fichiers à supprimer :
@@ -1990,23 +1875,27 @@ Aucun. `grep -rn ci-runner` sur le dépôt (hors `docs/plans/`) ne rend rien.
 tier/3 — `deploy/`.
 
 ## Notes d'implémentation
-- Attendre que 2.1 soit mergé : son auteur s'inspire du fichier supprimé ici.
+- Attendre que 2.1 soit mergé : son auteur s'inspire du fichier supprimé ici. Si `docs/server.md` (2.5)
+  n'existe pas encore, l'assertion d'absence va dans un nouveau `test/ci-runner-removed.test.ts`.
 ```
 
-### TRA-899 (5.8) — Action de Raphael : supprimer la machine des runners Hetzner et désinscrire les runners dans GitHub
+### TRA-899 (1.11) — Action de Raphael : supprimer la machine des runners Hetzner et désinscrire les runners dans GitHub
 
 ```markdown
 ## Contexte
-La machine Hetzner des huit runners Linux (`204.168.164.223`, clé `~/.ssh/odyssey-ci`) coûte chaque mois et
-reste enregistrée dans le dépôt GitHub comme runners hors ligne. Plus aucun workflow ne la cible après 1.3.
-Plan : docs/plans/sortie-dropcliff.md#partie-5 (D-R5).
+La machine Hetzner des huit runners Linux (`204.168.164.223`, clé `~/.ssh/odyssey-ci`) coûte chaque mois et,
+fait du 2026-12-01, ses runners `odyssey-linux-1..8` sont **en ligne** et enregistrés sur un dépôt public : une
+PR de fork qui réécrit `runs-on` dans sa copie d'un workflow peut y exécuter du code (R13). Plus aucun workflow
+ne les cible depuis 1.3 (#769). Le runner Mac, hors ligne, est enregistré lui aussi. Avancé en Partie 1 : à
+faire en premier. Plan : docs/plans/sortie-dropcliff.md#partie-1 (D-R5, R13).
 **Action de Raphael** : console Hetzner (projet des runners) et réglages GitHub du dépôt.
 
 ## Portée
 Aucun fichier du dépôt.
 
 ## Contrat
-1. GitHub → Settings → Actions → Runners : supprimer les huit runners `odyssey-linux-N` (hors ligne).
+1. GitHub → Settings → Actions → Runners : supprimer les huit runners `odyssey-linux-N` (en ligne) et le
+   runner Mac (hors ligne). Sur le Mac, désinstaller le service du runner s'il est encore installé.
 2. Hetzner Cloud → projet des runners : supprimer le serveur `204.168.164.223` et ses sauvegardes ; ne pas
    toucher au projet du serveur Odyssey (2.6).
 3. Supprimer la clé `~/.ssh/odyssey-ci` du Mac (ou l'archiver dans le gestionnaire de mots de passe).
@@ -2022,7 +1911,9 @@ Aucun fichier du dépôt.
 tier/3 — suppression d'infrastructure.
 
 ## Notes d'implémentation
-- Faire après 1.3 (plus aucun workflow ne cite `self-hosted`) ; indépendant de tout le reste du plan.
+- Faire après 1.3 (plus aucun workflow ne cite `self-hosted` dans `runs-on`) ; indépendant de tout le reste du
+  plan, et urgent.
+- Désinscrire dans GitHub **avant** de supprimer la machine : un runner supprimé côté Hetzner reste enregistré.
 ```
 ### TRA-900 (6.1) — Action de Raphael : App IDs, app App Store Connect, profil et secrets pour les nouveaux identifiants
 
@@ -2118,9 +2009,10 @@ TestFlight. Plan : docs/plans/sortie-dropcliff.md#partie-6.
 Aucun fichier du dépôt.
 
 ## Contrat
-1. `ssh root@track1.ciree.studio` : dans `/etc/odyssey-music.env`, `APNS_TOPIC_PRODUCTION=studio.ciree.track1` et
-   `APNS_TOPIC_PREVIEW=studio.ciree.track1.preview` ; `systemctl restart odyssey-server.service` ; `journalctl -u
-   odyssey-server -n 50`.
+1. Dans le `.env` local : `APNS_TOPIC_PRODUCTION=studio.ciree.track1` et
+   `APNS_TOPIC_PREVIEW=studio.ciree.track1.preview` ; puis `bash deploy/bootstrap-env.sh --force` (D5 : le
+   fichier env du serveur n'est écrit que par ce script ; il redémarre le service actif) ; puis
+   `ssh root@track1.ciree.studio 'journalctl -u odyssey-server -n 50'`.
 2. Lancer `ios-testflight` depuis `main` (6.2 mergé).
 3. App Store Connect → nouvelle app → TestFlight : inviter les testeurs ; installer ; ouvrir l'app.
 
@@ -2128,7 +2020,7 @@ Aucun fichier du dépôt.
 - [ ] Le journal ne montre aucune erreur de configuration APNs ; `/api/odyssey/health` répond.
 - [ ] Le job `ios-testflight` est vert et sa vérification `codesign` montre `studio.ciree.track1`.
 - [ ] Les testeurs sont invités sur la nouvelle app ; l'ancienne app TestFlight est marquée obsolète dans le
-      ticket (pas supprimée tant que 5.4 n'est pas fait).
+      ticket (pas supprimée : ses builds vivent jusqu'à la coupure chez l'ami, 5.3).
 
 ## Tests attendus
 - aucun en CI.
@@ -2137,7 +2029,7 @@ Aucun fichier du dépôt.
 tier/3 — réglage de prod.
 
 ## Notes d'implémentation
-- Les entrées du store APNs copiées en 3.5 portent l'ancien topic : l'app native n'enregistre rien aujourd'hui,
-  elles sont inertes ; les laisser.
+- Le store APNs du nouveau serveur est né vide (3.3) : rien à purger. La clé APNs créée en 3.3 vaut pour toute
+  l'équipe Apple : seuls les topics changent.
 ```
 
