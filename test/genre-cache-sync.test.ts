@@ -1031,16 +1031,17 @@ describe("sync-genre-cache.sh", () => {
 
 	// TRA-271 point 5 (nit): the remote fingerprint pipeline must run under `set -o pipefail` (a
 	// failed read of one file must not be silently swallowed by the pipe's last exit code) and must
-	// exclude the youtube/ and links/ sidecar directories (CLAUDE.md: resolver sidecars are
+	// exclude the links/ sidecar directory (CLAUDE.md: resolver sidecars are
 	// derived/regenerable, so churn there must not trip the "cache changed" refusal). Asserted on
 	// the actual remote command text sent over ssh, so removing either flag turns this red.
-	it("computes the remote fingerprint under pipefail, excluding youtube/ and links/ sidecars (point 5: fingerprint nits)", () => {
+	it("computes the remote fingerprint under pipefail, excluding the links/ sidecar (point 5: fingerprint nits)", () => {
 		const { result, calls } = run();
 		expect(result.status).toBe(0);
 		const fingerprintCall = calls.split("\n").find((l) => l.includes("sha256sum"));
 		expect(fingerprintCall).toBeDefined();
 		expect(fingerprintCall).toMatch(/\bpipefail\b/);
-		expect(fingerprintCall).toMatch(/-not -path[^|]*youtube/);
+		// TRA-875: the youtube/ sidecar no longer exists, so it is no longer excluded.
+		expect(fingerprintCall).not.toMatch(/youtube/i);
 		expect(fingerprintCall).toMatch(/-not -path[^|]*links/);
 	});
 

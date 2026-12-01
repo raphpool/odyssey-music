@@ -1811,7 +1811,6 @@ describe.sequential("Track1 contract harness lifecycle", () => {
 			PATH: process.env.PATH ?? "",
 			ODYSSEY_CACHE_DIR: join(directory, "cache"),
 			MOBILE_STATE_DIR: join(directory, "mobile-state"),
-			STREAM_CACHE_DIR: join(directory, "stream-cache"),
 			MB_BASE_URL: "http://127.0.0.1:1",
 			MOBILE_PUSH_ENABLED: "false",
 			MOBILE_APNS_PUSH_ENABLED: "false",

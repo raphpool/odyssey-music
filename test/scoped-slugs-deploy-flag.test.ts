@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -209,5 +209,46 @@ describe("rollback by flag value (TRA-509)", () => {
 	it("is off when the variable is absent (the default of dev and CI)", () => {
 		delete process.env[FLAG];
 		expect(scopedReleaseSlugsEnabled()).toBe(false);
+	});
+});
+
+// TRA-875 (D-R6): the web audio bridge is gone (/stream, /resolve, yt-dlp, ffmpeg, stream-cache, the
+// youtube/ sidecar). Nothing that provisions, deploys or exercises the server may mention it again, or a
+// deploy would silently reinstall dead tooling. The ticket's grep, as a test: it covers all of deploy/,
+// including files owned by other tickets, so a reintroduction anywhere there turns this red.
+describe("retired audio bridge", () => {
+	const RETIRED = /yt-dlp|ffmpeg|stream-cache|STREAM_CACHE|youtube/i;
+
+	function filesUnder(directory: string): string[] {
+		return readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
+			entry.isDirectory() ? filesUnder(join(directory, entry.name)) : [join(directory, entry.name)],
+		);
+	}
+
+	const scanned = [
+		...filesUnder(join(REPO_ROOT, "deploy")),
+		join(REPO_ROOT, "ios/scripts/check.sh"),
+		join(REPO_ROOT, "test/ios-check.test.ts"),
+	];
+
+	it("scans a non-trivial set of files (guards against a vacuous pass)", () => {
+		expect(scanned.length).toBeGreaterThanOrEqual(8);
+	});
+
+	it("leaves no trace of yt-dlp, ffmpeg, stream-cache or the youtube sidecar in deploy/ and the mobile harness", () => {
+		const offenders = scanned.flatMap((file) =>
+			readFileSync(file, "utf8")
+				.split("\n")
+				.flatMap((line, index) =>
+					RETIRED.test(line) ? [`${file.slice(REPO_ROOT.length + 1)}:${index + 1}`] : [],
+				),
+		);
+		expect(offenders).toEqual([]);
+	});
+
+	it("bootstrap-env.sh writes ODYSSEY_CACHE_DIR and PORT as its only constants", () => {
+		expect(bootstrapScript).toContain("ODYSSEY_CACHE_DIR=/opt/odyssey-music/cache");
+		expect(bootstrapScript).toContain("PORT=18792");
+		expect(bootstrapScript).not.toMatch(/STREAM_CACHE_DIR/);
 	});
 });

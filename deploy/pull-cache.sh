@@ -9,7 +9,7 @@ set -euo pipefail
 #
 # READ-ONLY on the server: one rsync whose source is the server and whose destination is a local scratch
 # directory. Nothing is ever written, moved or deleted over there, and no ssh command is run.
-#   - only $SERVER_CACHE_REMOTE/nodes/ is pulled: the youtube/ and links/ sidecars are git-ignored,
+#   - only $SERVER_CACHE_REMOTE/nodes/ is pulled: the links/ sidecar is git-ignored,
 #     derived data, and pending-reverses.json is the migration channel's business;
 #   - --no-links: a symlink on the server is never followed nor recreated here;
 #   - --max-size=256K (the validator's MAX_NODE_BYTES): a runaway file is never transferred, so it is
