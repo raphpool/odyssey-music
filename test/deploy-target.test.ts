@@ -163,3 +163,15 @@ describe("the six deploy scripts", () => {
 		expect(existsSync(calls)).toBe(false);
 	});
 });
+
+describe("the three SSH workflows", () => {
+	it.each(["deploy", "sync-genre-cache", "pull-cache"])(
+		"%s.yml no longer names the production host (TRA-869)",
+		(name) => {
+			const text = readFileSync(resolve(`.github/workflows/${name}.yml`), "utf8");
+			for (const literal of ["46.101.167.241", "dropcliffs.com", "/opt/dropcliffs"]) {
+				expect(text, `${name}.yml still contains ${literal}`).not.toContain(literal);
+			}
+		},
+	);
+});
