@@ -10,8 +10,9 @@ set -euo pipefail
 #   bash deploy/deploy-server.sh --allow-non-main  # deploy a branch other than main
 #   bash deploy/deploy-server.sh --dirty           # deploy with uncommitted changes (NOT recommended)
 
-SERVER="${SERVER:-root@46.101.167.241}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$REPO_ROOT/deploy/target.sh"
+load_deploy_target # TRA-868: SERVER and PUBLIC_ORIGIN come from deploy/target.env, the caller's SERVER wins
 
 ALLOW_NON_MAIN=0
 ALLOW_DIRTY=0
@@ -203,8 +204,9 @@ fi
 # Nginx routing for /api/odyssey/ is owned by the dropcliffs deploy template
 # (projects/dropcliffs/deploy/nginx.conf). Do NOT patch nginx in place here —
 # dropcliffs deploys overwrite the file and silently wiped this route on
-# 2026-05-14. Verify route is live; fail loud if it isn't.
-if ! grep -q "location /api/odyssey" /etc/nginx/sites-enabled/dropcliffs; then
+# 2026-05-14. Verify route is live; fail loud if it isn't. 2026-11-30 (TRA-868): recursive over sites-enabled/
+# (vhost `dropcliffs` on the old server, `odyssey` on the new one), anchored so a commented-out route cannot pass.
+if ! grep -RqE '^[[:space:]]*location /api/odyssey' /etc/nginx/sites-enabled/; then
   echo "ERROR: /api/odyssey route missing from live nginx config." >&2
   echo "Add it to projects/dropcliffs/deploy/nginx.conf and deploy dropcliffs." >&2
   exit 1
@@ -228,6 +230,6 @@ echo "==> odyssey-server deployed."
 REMOTE
 
 echo "==> Smoke test public origin"
-curl -fsS "https://dropcliffs.com/api/odyssey/health"
+curl -fsS "$PUBLIC_ORIGIN/api/odyssey/health"
 echo
 echo "==> Deploy complete."
