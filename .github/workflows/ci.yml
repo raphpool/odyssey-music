@@ -32,17 +32,12 @@ jobs:
   typecheck:
     # Draft PRs are the agents' delivery mode: no CI run until ready_for_review.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    # 2026-10-20 (TRA-650): Node jobs left the Mac for the dedicated Linux runners. Jobs waited ~3.7x longer for
-    # a runner than they ran (lint: 0.5 min run, 4 min median wait), 74% of runner minutes were Node jobs, and
-    # the three Mac runners shared one CPU. Only ios-check needs macOS (ios-ci.yml).
-    # 2026-11-16 (TRA-703): every job of this file runs on a GitHub-hosted runner. The self-hosted ones have been
-    # off since 2026-10-24, so the required checks of main stayed queued and no PR could merge.
+    # 2026-11-16 (TRA-703): every job runs on a GitHub-hosted runner since the former runners went off (2026-10-24).
     runs-on: ubuntu-latest
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-870, 2026-11-30), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
@@ -57,9 +52,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-870, 2026-11-30), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
@@ -74,9 +68,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-870, 2026-11-30), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
@@ -95,9 +88,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-870, 2026-11-30), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
@@ -124,9 +116,8 @@ jobs:
     permissions: { contents: read, pull-requests: write }
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-870, 2026-11-30), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
@@ -232,9 +223,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-870, 2026-11-30), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
