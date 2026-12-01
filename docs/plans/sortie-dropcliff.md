@@ -405,23 +405,23 @@ visent l'ancien serveur que jusqu'à 4.1 et échouent d'ici là à l'étape SSH,
 ## Risques
 
 - **R1 — L'ancien serveur disparaît ou perd la route avant la fin** (redéploiement dropcliffs comme le
-  2026-05-14, droplet éteint). Garde-fou : TRA-816 et 3.5 sont les premières actions qui touchent l'ancien
-  serveur ; après 3.6, la bascule ne dépend plus de lui ; perte maximale = les JIT écrits après le dernier
-  `pull-cache` et un store push que l'app native n'alimente pas.
-- **R2 — Un secret fuit dans un journal CI** (`migrate-state`), d'autant plus que le dépôt est public et ses
-  journaux lisibles. Garde-fou : `set +x` imposé, copie par tubes `ssh | ssh` sans variable intermédiaire,
-  inventaire limité aux noms de clés ; un test refuse tout `echo`, `cat` ou `printf` du fichier env vers la
-  sortie standard ; l'artefact du job est le seul journal conservé.
+  2026-05-14, droplet éteint par l'ami). Garde-fou : 3.1 et 3.2 n'attendent rien d'autre et passent en vague A
+  et B ; ce sont les seules lectures de l'ancien serveur avec 5.1, et il n'y a rien d'autre à lui prendre (D5).
+  Perte maximale = les JIT écrits après le dernier passage réussi.
+- **R2 — retiré le 2026-12-01.** Il portait sur la fuite d'un secret dans le journal de `migrate-state` ; plus
+  aucun secret ne transite par la CI pour ce projet.
 - **R3 — Verrouillage SSH** (`authorized_keys` réécrit sans la clé de Raphael). Garde-fou : `provision-server.sh`
   exige qu'au moins une clé du fichier committé soit dans `ssh-add -L` ; console Hetzner en secours.
 - **R4 — Limite Let's Encrypt** (5 certificats par semaine pour le même nom) si le provisionnement est rejoué
   mal. Garde-fou : `certonly` sauté quand le certificat existe, drapeau `--tls-staging` pour les répétitions,
   `certbot renew --dry-run` dans les critères de 2.6.
-- **R5 — Les anciens builds TestFlight cassent à la coupure.** Garde-fou : double run (5.2), nouvelle build dès
-  4.3, redirection 308 demandée à l'ami (5.1) ; TestFlight pousse la nouvelle build automatiquement.
-- **R6 — Divergence du cache pendant le double run** (JIT écrits sur les deux serveurs). Garde-fou : D6 ; le
-  dernier `pull-cache` depuis `target.legacy.env` (5.3) passe par `pull-cache-validate.ts`, qui refuse un nœud
-  changé, puis l'union est poussée vers le nouveau serveur par le canal des migrations.
+- **R5 — Les anciens builds TestFlight cassent quand l'ami coupe.** Accepté (2026-12-01) : l'app n'est que sur
+  TestFlight ; la build 4.3 est poussée aux testeurs de l'app actuelle, la Partie 6 les réinvite sur la nouvelle
+  app ; aucune redirection 308 n'est demandée, la date de coupure appartient à l'ami.
+- **R6 — Divergence du cache tant que l'ancien serveur répond** (des JIT écrits par d'anciens builds après 3.2).
+  Garde-fou : D6 ; le dernier passage public (5.1) passe par `pull-cache-validate.ts`, ne copie que les `new`
+  (un nœud `changed` est listé, jamais copié), puis l'union part vers le nouveau serveur par `sync-genre-cache`
+  avec `apply`. Ce qui est écrit après 5.1 est perdu, accepté.
 - **R7 — Image hébergée `macos-26`.** Les workflows iOS exigent exactement `Xcode 26.4.1 (17E202)`, le runtime
   iOS 26.4 et `iPhone 17 Pro` ; l'image hébergée peut changer de Xcode sans préavis (déjà arrivé, TRA-787), les
   files d'attente macOS sont longues et un dépôt public n'a que les runners standard (minutes gratuites, pas de
@@ -431,22 +431,34 @@ visent l'ancien serveur que jusqu'à 4.1 et échouent d'ici là à l'étape SSH,
   limite d'une requête par seconde et par IP, adresses partagées. Garde-fou : `MB_MAX_ATTEMPTS=6` déjà posé au
   niveau du job ; si les 503 se multiplient, c'est un ticket à part (file MB, pas un runner).
 - **R9 — `bootstrap-env.sh` écrase le fichier env** (bogue latent, l.41). Garde-fou : 2.4 avant toute
-  utilisation ; `migrate-state.sh --apply` refuse d'écraser un fichier env présent sans `--force`.
-- **R10 — Premier déploiement continu après des semaines sans déploiement.** `deploy.yml` n'a pas tourné
-  depuis le 2026-10-24 : le premier run déploie tout `main`. Garde-fou : D7, `deploy.yml` reste désactivé
-  jusqu'à 4.5, après 4.1, pour que ce premier run vise le nouveau serveur, déjà déployé à la main en 3.6 avec le
-  même `main`.
+  utilisation, c'est-à-dire avant 3.3, où il devient le seul chemin d'écriture du fichier env (D5).
+- **R10 — Premier déploiement continu après des semaines sans déploiement réussi.** `deploy.yml` n'a pas
+  réussi depuis le 2026-10-24 (échecs à « Set up SSH ») : le premier run vert déploiera tout `main`.
+  Garde-fou : D7, `deploy.yml` reste gelé par `vars.DEPLOY_ENABLED` (#769) jusqu'à 4.4, après 4.1, pour que ce
+  premier run vise le nouveau serveur, déjà déployé à la main en 3.3 avec le même `main`.
 - **R11 — Un usage caché de `/stream/` ou `/resolve/`.** Garde-fou : la cartographie n'en trouve aucun hors
   `web/index.html` et `test/mobile/compatibility.test.ts` ; 1.7 ajoute un test qui vérifie que les deux routes
   répondent 404 et que `cache/youtube/` n'est plus écrit.
+- **R12 — L'API publique omet un champ ou un nœud** (2026-12-01). Champs : `_metrics` et `l10n` manquent,
+  c'est connu et accepté (D8) ; tout autre écart est attrapé par la validation existante (`nodePayloadSchema`,
+  aucun champ que le schéma retirerait, audit), un seul nœud invalide bloque le lot. Nœuds : la liste vient de
+  `nodes[].id` **et** `quarantine[].id` de `data.json` ; une réponse non 200, une redirection, un corps trop gros
+  ou dont le `node.slug` diffère du slug demandé est **refusée et listée** avec sa raison ; le rapport vérifie
+  que chaque slug listé tombe dans exactement une case (déjà dans le dépôt, `new`, `superseded`, `tombstoned`,
+  refusé) et que la somme égale le nombre de slugs de `data.json` ; 3.2 compare le nombre de `new` aux 209
+  comptés le 2026-11-23 et explique l'écart dans la PR.
+- **R13 — Runners auto-hébergés en ligne sur un dépôt public** (2026-12-01). Une PR de fork exécute sa propre
+  version des workflows, `runs-on` compris : tant que les runners `odyssey-linux-*` sont enregistrés et allumés,
+  la machine `204.168.164.223` est exposée. Garde-fou : 1.11 en vague A, avant tout le reste de Raphael.
 
 ## Critères de sortie
 
 - `grep -rn -E "dropcliffs|46\.101\.167\.241" deploy/ scripts/*.sh .github/workflows src/ ios/ docs/track1-*.md
-  docs/server.md` ne rend rien (après 5.5 ; `deploy/target.legacy.env` toléré entre 4.1 et 5.5). Les non-buts
-  (`mobile/`, preuves historiques, anciens plans) ne sont pas comptés.
+  docs/server.md` ne rend rien (vrai dès 4.1 et 4.2, verrouillé par le test de 5.4). Les non-buts (`mobile/`,
+  preuves historiques, anciens plans) ne sont pas comptés.
 - `grep -rn self-hosted .github/workflows` ne rend rien ; `deploy/ci-runner/` n'existe plus ; la machine
-  `204.168.164.223` est supprimée chez Hetzner et aucun runner n'apparaît dans les réglages GitHub du dépôt.
+  `204.168.164.223` est supprimée chez Hetzner et aucun runner, ni Linux ni Mac, n'apparaît dans les réglages
+  GitHub du dépôt.
 - `grep -rn -E "/stream/|/resolve/|YTDLP|stream-cache|yt-dlp" src/ web/ deploy/ ios/scripts test/ README.md`
   ne rend rien ; `GET /api/odyssey/stream/x` et `/api/odyssey/resolve/x` répondent 404.
 - `https://track1.ciree.studio/api/odyssey/health` répond `ok:true`, `/api/odyssey/version` rend le SHA de
@@ -456,13 +468,15 @@ visent l'ancien serveur que jusqu'à 4.1 et échouent d'ici là à l'étape SSH,
   (vérifié par `ios/scripts/testflight.sh:76-79`) sous l'identifiant `studio.ciree.track1`, et le journal nginx
   du nouveau serveur montre son trafic.
 - Le nombre de nœuds de `/api/odyssey/data.json` sur le nouveau serveur est supérieur ou égal à celui de
-  l'ancien le jour de la coupure ; `/etc/odyssey-music.env` du nouveau a les mêmes clés que l'ancien ;
-  `/var/lib/track1-mobile` est copié.
+  l'ancien le jour du dernier passage (5.1), si l'ancien répond encore ; `/etc/odyssey-music.env` du nouveau
+  porte les trois clés requises et les variables APNs de la nouvelle clé ; `/var/lib/track1-mobile` existe en
+  0700.
 - Une PR de trois lignes sur `deploy/target.env` suffit à changer de serveur (prouvé par 4.1).
 - Un serveur vierge se reconstruit en suivant `docs/server.md` avec `cloud-init.yaml`, `provision-server.sh`,
-  `bootstrap-env.sh`, `deploy-server.sh`, `deploy-web.sh` (prouvé par 2.6 et 3.6).
-- Côté ami : service arrêté, redirection 308 en place (ou refus noté dans le ticket 5.4), clé CI retirée ;
-  `DEPLOY_SSH_KEY` remplacé par une clé générée par Raphael (5.6).
+  `bootstrap-env.sh`, `deploy-server.sh`, `deploy-web.sh` (prouvé par 2.6 et 3.3).
+- Aucune tâche du projet n'a exigé d'accès à l'ancien serveur ni d'action de l'ami ; `DEPLOY_SSH_KEY` est la
+  clé générée par Raphael en 2.6, dont la moitié publique est dans `deploy/server/authorized_keys`. Prévenir
+  l'ami (5.2) et constater sa coupure (5.3) sont facultatifs et ne conditionnent pas la sortie.
 - `grep -rn com.dropcliffs ios/ src/ test/ docs/` ne rend rien hors `test/mobile/apns-sender.test.ts`, et un
   push de test arrive sur la nouvelle app.
 
