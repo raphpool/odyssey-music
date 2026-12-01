@@ -39,9 +39,10 @@ describe("pull-cache workflow", () => {
 		expect(workflow).not.toMatch(/\n {4}env:/);
 	});
 
-	it("runs on the Linux runners, not the Mac", () => {
-		expect(workflow).toMatch(/runs-on: \[self-hosted, linux\]/);
-		expect(workflow).not.toMatch(/macOS|ARM64/);
+	// TRA-870 (2026-11-30): was the self-hosted Linux runners, off since 2026-10-24.
+	it("runs on the hosted Linux image, not the Mac", () => {
+		expect(workflow).toMatch(/^ {4}runs-on: ubuntu-latest\s*$/m);
+		expect(workflow).not.toMatch(/macOS|ARM64|self-hosted/);
 	});
 
 	it("authenticates with the deploy key held by a job-scoped ssh-agent, never written to disk", () => {

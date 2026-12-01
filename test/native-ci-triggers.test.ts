@@ -110,8 +110,9 @@ describe("ios-check runner label (TRA-411, TRA-705)", () => {
 // TRA-650 (2026-10-20): jobs waited ~3.7x longer for a runner than they ran, and 74% of runner minutes were
 // Node jobs that do not need macOS. Only ios-check does, so every other workflow targets the Linux runners.
 // TRA-703 (2026-11-16): the self-hosted runners have been off since 2026-10-24, so every required check of main
-// stayed queued and no PR could merge. The workflows a PR triggers moved to GitHub-hosted runners; the
-// ones below stay self-hosted until their own ticket (ios-ci.yml: 1.3). Both tables are explicit on purpose:
+// stayed queued and no PR could merge. The workflows a PR triggers moved to GitHub-hosted runners.
+// TRA-870 (2026-11-30): the four remaining Node workflows (deploy, pull-cache, sync-genre-cache, top-up-genres)
+// followed; no self-hosted runner will come back (public repository). Both tables are explicit on purpose:
 // a new workflow file must be filed in one of them, or the "known workflows" test fails.
 const HOSTED = [
 	"ci.yml",
@@ -120,12 +121,20 @@ const HOSTED = [
 	"ai-review.yml",
 	"claude.yml",
 	"enable-workflows.yml",
+	"deploy.yml",
+	"pull-cache.yml",
+	"sync-genre-cache.yml",
+	"top-up-genres.yml",
 ];
-const SELF_HOSTED = ["deploy.yml", "pull-cache.yml", "sync-genre-cache.yml", "top-up-genres.yml"];
 // TRA-729 (2026-11-17): ios-testflight.yml signs and uploads, so it needs the same hosted macOS image as ios-ci.yml.
 const MACOS = ["ios-ci.yml", "ios-testflight.yml"];
+// TRA-870 (2026-11-30): the contract is "no `self-hosted` left in .github/workflows/, comments included". These
+// files still carry stale comments about the old runners and are left to a follow-up: ai-review.yml and
+// review-gate.yml are the review gate and were kept out of this change on purpose; mobile-ci.yml was outside
+// the ticket's scope. Remove a file from this list once it is cleaned up; the test then pins it.
+const STALE_SELF_HOSTED_COMMENTS = ["ai-review.yml", "review-gate.yml", "mobile-ci.yml"];
 
-describe("runner labels by workflow (TRA-650, TRA-703)", () => {
+describe("runner labels by workflow (TRA-650, TRA-703, TRA-870)", () => {
 	const workflowFiles = readdirSync(".github/workflows").filter((file) => /\.ya?ml$/.test(file));
 	const runsOnLinesOf = (file: string): string[] =>
 		withoutComments(readFileSync(join(".github/workflows", file), "utf8")).match(/^\s*runs-on:.*$/gm) ?? [];
@@ -136,8 +145,8 @@ describe("runner labels by workflow (TRA-650, TRA-703)", () => {
 	});
 
 	it("files every workflow in exactly one table", () => {
-		expect(HOSTED.filter((file) => SELF_HOSTED.includes(file))).toEqual([]);
-		expect([...HOSTED, ...SELF_HOSTED, ...MACOS].sort()).toEqual([...workflowFiles].sort());
+		expect(HOSTED.filter((file) => MACOS.includes(file))).toEqual([]);
+		expect([...HOSTED, ...MACOS].sort()).toEqual([...workflowFiles].sort());
 	});
 
 	it("runs the hosted workflows on ubuntu-latest in every job", () => {
@@ -147,11 +156,19 @@ describe("runner labels by workflow (TRA-650, TRA-703)", () => {
 		}
 	});
 
-	it("keeps the other workflows on the self-hosted Linux runners, so a typo cannot queue forever", () => {
-		for (const file of SELF_HOSTED) {
-			for (const line of runsOnLinesOf(file))
-				expect(`${file}: ${line}`).toMatch(/runs-on: \[self-hosted, linux\]\s*$/);
+	// TRA-870 (2026-11-30): a `self-hosted` label would queue the job forever; the runners are off for good.
+	it("targets a self-hosted runner in no job of any workflow", () => {
+		for (const file of workflowFiles) {
+			for (const line of runsOnLinesOf(file)) expect(`${file}: ${line}`).not.toMatch(/self-hosted/i);
 		}
+	});
+
+	// Raw source on purpose, like the ios-ci.yml check above: a comment must not keep describing the old runners.
+	it("mentions self-hosted nowhere, comments included, outside the files still listed as stale", () => {
+		for (const file of workflowFiles.filter((name) => !STALE_SELF_HOSTED_COMMENTS.includes(name))) {
+			expect(`${file}: ${readFileSync(join(".github/workflows", file), "utf8")}`).not.toMatch(/self-hosted/i);
+		}
+		for (const file of STALE_SELF_HOSTED_COMMENTS) expect(workflowFiles).toContain(file);
 	});
 
 	it("requests the macOS label in no workflow outside the macOS table", () => {
@@ -195,12 +212,21 @@ describe("hosted job conditions (TRA-703)", () => {
 			'contains(github.event.comment.body, \'@claude\') && contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association)',
 		);
 	});
+
+	// TRA-870 (2026-11-30): deploy.yml was never disabled in the Actions tab (the API said `active`); its freeze
+	// only held because `[self-hosted, linux]` was unreachable. Now that it runs on a hosted runner, the freeze
+	// until the switch to the new server (plan 4.5) lives in the file: the job is skipped, on push and on dispatch,
+	// unless the repository variable DEPLOY_ENABLED is "true". Absent variable = no deploy, the safe default.
+	it("freezes the deploy job behind the DEPLOY_ENABLED repository variable, on every trigger", () => {
+		expect(jobIfOf("deploy.yml", "deploy")).toBe("vars.DEPLOY_ENABLED == 'true'");
+	});
 });
 
 // TRA-784 (2026-11-17): enable-workflows.yml turns the PR workflows back on with a write token, so it must stay
 // narrow: never run on a pull request, check out no code, hold no permission beyond `actions: write`, and enable
-// only the hosted PR workflows, never one that targets the self-hosted runners that are off.
-describe("enable-workflows.yml (TRA-784)", () => {
+// only hosted workflows. TRA-870 (2026-11-30): pull-cache, sync-genre-cache and top-up-genres join the list;
+// deploy.yml stays disabled until the switch to the new server (plan 4.5) and must not be enabled by this file.
+describe("enable-workflows.yml (TRA-784, TRA-870)", () => {
 	const source = withoutComments(readFileSync(".github/workflows/enable-workflows.yml", "utf8"));
 
 	it("runs only on a manual dispatch or a push of its own file to main", () => {
@@ -215,7 +241,7 @@ describe("enable-workflows.yml (TRA-784)", () => {
 		expect(source).not.toMatch(/actions\/checkout/);
 	});
 
-	it("enables exactly the six hosted pull-request workflows", () => {
+	it("enables exactly the nine hosted workflows, never deploy.yml nor ios-testflight.yml", () => {
 		const listed =
 			source
 				.match(/for workflow in ([^;]+);/)?.[1]
@@ -227,9 +253,12 @@ describe("enable-workflows.yml (TRA-784)", () => {
 			"claude.yml",
 			"ios-ci.yml",
 			"mobile-ci.yml",
+			"pull-cache.yml",
 			"review-gate.yml",
+			"sync-genre-cache.yml",
+			"top-up-genres.yml",
 		]);
-		for (const file of listed) expect([...SELF_HOSTED, "ios-testflight.yml"]).not.toContain(file);
+		for (const file of ["deploy.yml", "ios-testflight.yml"]) expect(listed).not.toContain(file);
 	});
 });
 

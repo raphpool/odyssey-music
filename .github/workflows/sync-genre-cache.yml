@@ -28,7 +28,9 @@ concurrency:
 
 jobs:
   sync-genre-cache:
-    runs-on: [self-hosted, linux]
+    # 2026-11-30 (TRA-870): hosted runner. The former Linux runners have been off since 2026-10-24 and will not
+    # come back (public repository); this workflow was disabled by hand on 2026-11-01 for that reason.
+    runs-on: ubuntu-latest
     # Higher than deploy.yml's 15: an apply dispatch runs the whole snapshot+union sequence twice
     # (once for the preview artifact below, once again inside --apply itself), on a real remote
     # host and a cache/ tree that only grows -- a timeout mid-apply, after the writer is already
@@ -46,9 +48,8 @@ jobs:
       MB_MAX_ATTEMPTS: "6"
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-870, 2026-11-30), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
@@ -64,11 +65,11 @@ jobs:
       - run: npm ci
 
       - name: Set up SSH
-        # 2026-09-17 (TRA-243): never write the deploy key to disk. On the self-hosted runner,
-        # ~/.ssh is Raphael's personal directory (the previous step overwrote ~/.ssh/id_ed25519),
-        # and OpenSSH resolves ~/.ssh from the password database, not from $HOME. The key lives in
-        # a job-scoped ssh-agent; known_hosts lives in $RUNNER_TEMP, enforced by an `ssh` wrapper
-        # put first on PATH (deploy scripts call `ssh` and `rsync`, which calls `ssh`).
+        # 2026-09-17 (TRA-243): never write the deploy key to disk. On the former runners ~/.ssh was a
+        # personal directory (the previous step overwrote ~/.ssh/id_ed25519), and OpenSSH resolves ~/.ssh
+        # from the password database, not from $HOME. The key lives in a job-scoped ssh-agent; known_hosts
+        # lives in $RUNNER_TEMP, enforced by an `ssh` wrapper put first on PATH (deploy scripts call `ssh`
+        # and `rsync`, which calls `ssh`). Kept on the hosted VM (TRA-870, 2026-11-30): still the safe default.
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
@@ -200,7 +201,8 @@ jobs:
           echo "data.json OK ($EXPECTED_CHOICES published choices expected, taxonomy present)"
 
       - name: Stop SSH agent
-        # The runner host is persistent: do not leave the job's agent (and the key it holds) behind.
+        # Do not leave the job's agent (and the key it holds) behind: written for the former persistent runners, a
+        # safe default on any runner (TRA-870, 2026-11-30).
         if: always()
         run: |
           if [ -n "${SSH_AGENT_PID:-}" ]; then ssh-agent -k > /dev/null || true; fi
