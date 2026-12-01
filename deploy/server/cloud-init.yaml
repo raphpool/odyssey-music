@@ -48,3 +48,6 @@ runcmd:
   # 2 GiB of swap as headroom on a small host.
   - fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
   - systemctl enable --now nginx
+  # apt only warns when the NodeSource key or repo is unreachable and then installs Ubuntu's own (older) nodejs;
+  # fail here instead so `cloud-init status --wait` does not report a good server with the wrong Node.
+  - node --version | grep -q '^v20\.'

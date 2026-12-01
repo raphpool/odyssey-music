@@ -16,7 +16,7 @@ const code = raw
 /** The indented lines under a top-level `key:` (up to the next top-level key), trimmed. */
 function block(key: string): string[] {
 	const lines = code.split("\n");
-	const start = lines.findIndex((line) => line === `${key}:`);
+	const start = lines.indexOf(`${key}:`);
 	if (start === -1) throw new Error(`top-level key "${key}" not found in cloud-init.yaml`);
 	const body: string[] = [];
 	for (const line of lines.slice(start + 1)) {
@@ -88,17 +88,28 @@ describe("deploy/server/cloud-init.yaml", () => {
 		// ufw is enabled last, once the defaults and every rule are in place; nothing else touches it.
 		expect(ufwRules.at(-1)).toBe("ufw --force enable");
 		expect(ufwRules).toHaveLength(6);
+		// No other command may change the firewall (iptables, nft, `sh -c "ufw ..."`).
+		const otherFirewallLines = runcmd.filter(
+			(command) => /\b(ufw|iptables|nft|firewall-cmd)\b/.test(command) && !ufwRules.includes(command),
+		);
+		expect(otherFirewallLines).toEqual([]);
 		expect(ufwRules.indexOf("ufw default deny incoming")).toBeLessThan(ufwRules.indexOf("ufw allow 22/tcp"));
 	});
 
 	it("creates a 2 GiB swap file and enables nginx", () => {
-		const swap = runcmd.find((command) => command.includes("fallocate"));
+		const swap = runcmd.find((command) => command.includes("fallocate")) ?? "";
+		expect(swap, "swap command missing from runcmd").not.toBe("");
 		expect(swap).toMatch(/fallocate -l 2G \/swapfile/);
 		expect(swap).toMatch(/chmod 600 \/swapfile/);
 		expect(swap).toMatch(/mkswap \/swapfile/);
 		expect(swap).toMatch(/swapon \/swapfile/);
 		expect(swap).toMatch(/\/swapfile none swap sw 0 0' >> \/etc\/fstab/);
 		expect(runcmd).toContain("systemctl enable --now nginx");
+	});
+
+	it("fails the boot when nodejs is not on the CI major", () => {
+		// apt only warns when the NodeSource repo is unreachable and falls back to Ubuntu's own, older nodejs.
+		expect(runcmd).toContain(`node --version | grep -q '^v${ciNodeMajor()}\\.'`);
 	});
 
 	it("contains no secret, no key, no account name and no IP address", () => {
