@@ -183,9 +183,12 @@ Acquis ajoutés le 2026-12-01 (sur `origin/main` 59498967) :
 Un fichier `deploy/target.env` de trois lignes `KEY=value` (`ODYSSEY_SSH_TARGET`, `ODYSSEY_PUBLIC_ORIGIN`,
 `ODYSSEY_WEB_ROOT`) est la seule place qui nomme la prod. Les scripts le chargent par `deploy/target.sh`, les
 workflows le lisent dans une étape commune, les tests y lisent les valeurs attendues. Toute autre cible passe
-par `ODYSSEY_TARGET_FILE=<autre fichier>` (le nouveau serveur avant la bascule : `deploy/target.next.env` ;
-l'ancien après : `deploy/target.legacy.env`, tous committés, donc tracés). Les variables `SERVER` et `SERVER_*`
-que les tests posent gardent la priorité. Changer de serveur = une PR de trois lignes (4.1).
+par `ODYSSEY_TARGET_FILE=<autre fichier>` (le nouveau serveur avant la bascule : `deploy/target.next.env`,
+committé, donc tracé). Révision du 2026-12-01 : plus de `deploy/target.legacy.env`. Après la bascule, l'ancienne
+cible ne sert plus qu'au dernier passage public (5.1), qui la lit dans l'historique
+(`git show a702ed88:deploy/target.env` vers un fichier temporaire) : tracée sans rester dans l'arbre. Les
+variables `SERVER` et `SERVER_*` que les tests posent gardent la priorité. Changer de serveur = une PR de trois
+lignes (4.1).
 *Rejeté* : des variables GitHub (`vars.*`) — non versionnées, illisibles par les tests et par un poste local ;
 une variable d'environnement par poste — pas de source unique, chaque agent devinerait.
 
@@ -194,15 +197,16 @@ une variable d'environnement par poste — pas de source unique, chaque agent de
 Le nouvel hôte sert `/api/odyssey/*` (nginx retire le préfixe, comme aujourd'hui) et `/labs/odyssey/` ; le
 service garde `/opt/odyssey-music`, `/etc/odyssey-music.env`, `/var/lib/track1-mobile`, `root`, `18792`. La
 migration devient un pur changement d'hôte : les scripts, tests, docs, `web/index.html` et les anciens builds
-ne changent que par la valeur de `deploy/target.env`, et l'ami peut rediriger `dropcliffs.com` par préfixe
-(`308 https://track1.ciree.studio$request_uri`) sans table de correspondance.
+ne changent que par la valeur de `deploy/target.env`. (Une redirection par préfixe de `dropcliffs.com` resterait
+possible ; elle n'est plus demandée depuis le 2026-12-01 : l'app n'est que sur TestFlight, les testeurs
+installent la nouvelle build.)
 *Rejeté* : redessiner les URL maintenant — double le diff (chemins + hôte), interdit la redirection par préfixe,
 et n'apporte rien au but du projet. Un projet « URL propres » reste possible ensuite, sur un serveur à nous.
 
 ### D3 — Provisionnement en deux couches, certificats par `certonly --webroot`
 
 Couche OS : `deploy/server/cloud-init.yaml` (paquets, Node, ufw 22/80/443, swap, `ssh_pwauth: false`), collé à
-la création du serveur, sur le modèle de `deploy/ci-runner/cloud-init.yaml` (lui-même retiré en 5.7, après).
+la création du serveur, sur le modèle de `deploy/ci-runner/cloud-init.yaml` (lui-même retiré en 1.10, après 2.1).
 Couche service : `deploy/provision-server.sh`, idempotent, exécuté depuis un poste qui a la clé : dossiers
 d'état, clés autorisées, nginx rendu depuis `deploy/nginx/*.conf.tmpl` par `envsubst` sur trois variables,
 certificat Let's Encrypt par `certbot certonly --webroot` puis rendu du site final. `deploy-server.sh` garde son
@@ -212,47 +216,75 @@ site, incompatible avec un template rejoué ; Caddy — remplacerait nginx que l
 décrivent la sémantique ; tout dans `deploy-server.sh` — chaque déploiement CI toucherait nginx et les
 certificats.
 
-### D4 — Clés : liste committée, clé CI existante pendant la transition, rotation à la coupure
+### D4 — Clés : liste committée, nouvelle clé CI générée par Raphael à la création du serveur (révisé le 2026-12-01)
 
 `deploy/server/authorized_keys` (clés publiques, donc committables) est appliqué à `/root/.ssh/authorized_keys`
 par `provision-server.sh`, avec un garde : le script refuse d'écrire si aucune clé du fichier n'est chargée dans
-l'agent local (anti-verrouillage). Le nouveau serveur accepte la clé de Raphael dès la création (console
-Hetzner) et la clé CI **existante** (sa moitié publique est lue dans le journal de la première exécution de
-`migrate-state`, `ssh-add -L`), pour que la même identité `DEPLOY_SSH_KEY` atteigne les deux serveurs pendant
-la transition. À la coupure, Raphael génère une nouvelle paire, la PR retire l'ancienne clé publique, le secret
-est remplacé (5.6) : la clé dont la provenance est inconnue (l'ami l'a peut-être générée) ne survit pas à
-l'ancien serveur.
-*Rejeté* : une nouvelle clé CI dès le jour 1 — la CI perdrait l'ancien serveur, la migration des états
-dépendrait de l'ami ; l'édition manuelle d'`authorized_keys` — aucune trace, verrouillage possible.
+l'agent local (anti-verrouillage). Le fichier porte deux clés, posées en 2.6 dans la même PR : celle de Raphael
+(aussi fournie par la console Hetzner à la création) et une **nouvelle** clé CI, paire ed25519 générée par
+Raphael, dont la moitié privée devient le secret `DEPLOY_SSH_KEY`, recréé. L'ancienne clé CI n'existe plus
+(secret supprimé) : rien n'est réutilisé, rien n'est à faire tourner à la coupure.
+*Rejeté* : réutiliser l'ancienne clé CI — elle n'existe plus ; une action séparée pour la clé CI après la
+provision — une PR et une provision de plus pour le même fichier ; l'édition manuelle d'`authorized_keys` —
+aucune trace, verrouillage possible.
 
-### D5 — Les états se copient serveur à serveur par un script, jamais à la main
+### D5 — Les états se reconstruisent sur le nouveau serveur ; rien ne se copie de l'ancien (révisé le 2026-12-01)
 
-`deploy/migrate-state.sh` lit deux fichiers cible (source, destination) et copie `/etc/odyssey-music.env`, le
-fichier `.p8` qu'il nomme, et `/var/lib/track1-mobile/`, service destination arrêté, sans jamais afficher une
-valeur. Sans `--apply`, il imprime un inventaire sans secret (noms de clés, tailles, unités, ports écoutés) :
-c'est aussi lui qui dit ce que contient exactement le fichier env. Il s'exécute depuis la CI
-(`migrate-state.yml`, D-R4) ; le même script tourne depuis un Mac si un jour les deux clés y sont.
-*Rejeté* : reconstruire l'env depuis le `.env` local — perd ce qu'on ne connaît pas (`bootstrap-env.sh` reste
-le chemin « serveur vierge », corrigé en 2.4) ; copie par l'ami — fichiers de secrets manipulés à la main,
-dépendance externe sur le chemin critique.
+`/etc/odyssey-music.env` est écrit par `deploy/bootstrap-env.sh` (rendu sûr et complet en 2.4) depuis le `.env`
+local de Raphael, qui porte les clés Gemini, Tavily, Firecrawl et les variables de la liste blanche. La clé APNs
+est **nouvelle** : Raphael la crée dans son compte Apple Developer, copie le `.p8` par `scp` au chemin nommé par
+`APNS_PRIVATE_KEY_PATH` (runbook 2.5) ; cohérent avec la Partie 6, qui change de toute façon les topics.
+`/var/lib/track1-mobile` démarre vide (0700, créé par `provision-server.sh`) : les générations ne vivent que
+24 h et l'app native n'enregistre aucun jeton push. Les caches d'images et de liens sont dérivés et se
+régénèrent.
+*Rejeté* : copier les états serveur à serveur (`migrate-state.sh`, premier jet de ce plan) — exige un accès à
+l'ancien serveur que personne n'a (D-R4) ; demander la copie à l'ami — secrets manipulés à la main, et
+dépendance refusée par Raphael.
 
 ### D6 — Les nœuds ne transitent que par le dépôt
 
-Les nœuds JIT suivent le canal existant : `pull-cache` (TRA-816, puis 5.3) → PR → `cache/` committé → premier
-déploiement (`deploy-server.sh` l.81-82 copie `cache/` sur un serveur vide) et `sync-genre-cache.sh --apply`
-pour les suivants. `migrate-state.sh` ne touche pas au cache.
-*Rejeté* : `rsync` direct du cache ancien → nouveau — contourne `scripts/ci/pull-cache-validate.ts` et le canal
-d'union, et créerait deux vérités le temps du double run.
+Les nœuds de l'ancienne prod arrivent par l'API publique (D8) : `scripts/pull-public-nodes.ts` (3.1) → PR de
+TRA-816 (3.2) → `cache/` committé → premier déploiement (`deploy-server.sh` l.81-82 copie `cache/` sur un
+serveur vide) ; le dernier passage (5.1) part vers le nouveau serveur par `sync-genre-cache --apply`. Sur le
+nouveau serveur, les JIT reviennent par le canal existant `pull-cache` (SSH, nouvelle clé CI).
+*Rejeté* : copier le cache ancien → nouveau sans passer par le dépôt — impossible sans accès (D-R4), et
+contournerait `scripts/ci/pull-cache-validate.ts` et le canal d'union.
 
-### D7 — Runners hébergés GitHub uniquement ; `deploy.yml` réactivé seulement après la bascule
+### D7 — Runners hébergés GitHub uniquement ; `deploy.yml` dégelé seulement après la bascule
 
-Les quatre workflows Node passent sur `ubuntu-latest` en une seule PR (1.3) avec les tables de
+Les quatre workflows Node sont passés sur `ubuntu-latest` en une seule PR (1.3, #769) avec les tables de
 `test/native-ci-triggers.test.ts`, et `enable-workflows.yml` réactive `pull-cache`, `sync-genre-cache`,
-`top-up-genres` aussitôt. `deploy.yml` change de runner dans la même PR mais **reste désactivé** jusqu'à 4.5 :
-réactivé avant, son premier run depuis le 2026-10-24 déploierait tout `main` sur l'ancien serveur, sans accès
-pour réparer (R10). Les workflows iOS ne bougent pas : ils sont déjà sur `macos-26`.
-*Rejeté* : réactiver `deploy.yml` tout de suite — déploiement aveugle sur une machine qu'on ne peut pas ouvrir ;
-garder `sync-genre-cache` en auto-hébergé pour le débit MusicBrainz — contredit D-R5, le risque est suivi (R8).
+`top-up-genres`. `deploy.yml` n'avait jamais été désactivé (il tournait à chaque push sur runner-7 et runner-8 et
+échouait à « Set up SSH ») : #769 le gèle par `if: vars.DEPLOY_ENABLED == 'true'`, et il le reste jusqu'à 4.4.
+Dégelé avant, il viserait l'ancien serveur, sans clé ni accès (R10). Les runners Hetzner, en ligne, sont retirés
+dès que plus rien ne les cible (1.10, 1.11). Les workflows iOS ne bougent pas : ils sont déjà sur `macos-26`.
+*Rejeté* : dégeler `deploy.yml` tout de suite — il échouerait à chaque push ; garder `sync-genre-cache` en
+auto-hébergé pour le débit MusicBrainz — contredit D-R5, le risque est suivi (R8) ; attendre la fin du projet
+pour retirer les runners — machine en ligne exposée à un dépôt public pendant des semaines.
+
+### D8 — Rien ne sort de l'ancien serveur autrement que par son API publique en lecture (2026-12-01)
+
+Aucune lecture SSH de l'ancien serveur, ni par le Mac ni par la CI. Les nœuds se lisent par
+`GET <origine>/api/odyssey/data.json` (liste des slugs : `nodes[].id` et `quarantine[].id`) puis
+`GET <origine>/api/odyssey/node/<slug encodé>` ; tout le reste (env, APNs, état mobile, caches dérivés) se
+reconstruit (D5). L'origine vient d'un fichier cible validé (`ODYSSEY_PUBLIC_ORIGIN`, D1) ; toute réponse est une
+donnée non fiable (`CLAUDE.md`) : hôte vérifié, redirections refusées, taille bornée, schéma validé.
+Pertes acceptées : `_metrics` (facultatif) et `l10n` (retraduit par TRA-817) ne sont pas rendus par l'API.
+*Rejeté* : demander un accès SSH à l'ami — dépendance que Raphael refuse ; demander à l'ami une archive du
+cache — même dépendance, et des fichiers hors de tout contrôle de provenance.
+
+### D9 — Le rapatriement public réutilise la validation de `pull-cache` (2026-12-01)
+
+`scripts/pull-public-nodes.ts` ne fait que la partie réseau : il télécharge les nœuds absents du dépôt dans un
+dossier temporaire au format `nodes/<type>/<body>.json`, puis appelle `main` de
+`scripts/ci/pull-cache-validate.ts` sur ce dossier, exactement comme `deploy/pull-cache.sh` après son `rsync`,
+et ne copie avec `--apply` que les slugs de `new.txt`, sans jamais écraser un fichier. Classification,
+validation Zod, audit, redirections et tombstones restent ceux d'aujourd'hui.
+*Rejeté* : un mode `--from-public` dans `deploy/pull-cache.sh` — bash tier/3, `fetch` non mockable dans un
+sous-processus, et un second mode réseau dans un script dont l'en-tête promet un seul `rsync` ; écrire par le
+chemin de matérialisation de `src/cache.ts` — il porte la logique des écritures JIT (arêtes inverses,
+`pending-reverses.json`) et ne connaît ni l'audit ni les tombstones ;
+une validation propre au script — deux validateurs qui divergeraient.
 
 ## Découpage
 
