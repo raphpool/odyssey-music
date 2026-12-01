@@ -1304,246 +1304,214 @@ tier/3 — action sur une infrastructure de prod ; la PR touche `deploy/`.
 - Si la console Hetzner ne propose pas Ubuntu 24.04, prendre la LTS la plus proche et le noter dans le ticket.
 ```
 
-### TRA-882 (3.2) — Écrire `deploy/migrate-state.sh` : inventaire sans secret
+### TRA-? (3.1) — Écrire `scripts/pull-public-nodes.ts` : rapatrier les nœuds de prod par l'API publique
 
 ```markdown
 ## Contexte
-Personne ne sait exactement ce que contient `/etc/odyssey-music.env` sur l'ancien serveur, ni la taille de
-`/var/lib/track1-mobile`. Avant de copier, il faut voir. Ce ticket
-écrit le squelette de `migrate-state.sh` et son mode par défaut : un inventaire de la source qui n'imprime
-jamais une valeur de secret. Le mode `--apply` arrive en 3.3. Plan : docs/plans/sortie-dropcliff.md#partie-3
-(décision D5).
+Environ 209 nœuds n'existent que dans le cache de l'ancienne prod (compte du 2026-11-23). Personne n'a d'accès
+SSH à cette machine (D-R4), mais son API publique rend chaque nœud en cache complet :
+`GET <origine>/api/odyssey/data.json` liste les slugs, `GET <origine>/api/odyssey/node/<slug encodé>` rend
+`{ source, node }`, sans jamais matérialiser (404 `not cached` sinon, `src/server.ts` l.307-325). Ce ticket
+écrit le script qui télécharge les nœuds absents du dépôt et les fait passer par la validation existante de
+`pull-cache` (`scripts/ci/pull-cache-validate.ts`) avant toute écriture. TRA-816 (3.2) et le dernier passage
+(5.1) l'exécutent. Plan : docs/plans/sortie-dropcliff.md#partie-3 (décisions D8, D9 ; risque R12).
 
 ## Portée
 Fichiers à créer :
-- `deploy/migrate-state.sh`
-- `test/migrate-state.test.ts`
+- `scripts/pull-public-nodes.ts`
+- `test/pull-public-nodes.test.ts`
 Hors-scope explicite :
-- La copie (`--apply`, ticket 3.3) : l'option est refusée avec le code 2 et le message « not implemented ».
-- Le cache de nœuds (D6), `deploy/deploy-server.sh`, nginx.
+- `scripts/ci/pull-cache-validate.ts` : réutilisé tel quel (`main`, `nodePath`, `MAX_NODE_BYTES` sont déjà
+  exportés), jamais modifié.
+- `deploy/pull-cache.sh`, les workflows, `src/` (pas d'export de `jsonText`), `package.json`.
+- Tout fichier de `cache/` : le script n'est pas exécuté en `--apply` dans cette PR (c'est 3.2).
 
 ## Contrat
-    bash deploy/migrate-state.sh            # inventory of the source, nothing is written anywhere
-    # env: SOURCE_TARGET_FILE (default deploy/target.env), DEST_TARGET_FILE (default deploy/target.next.env)
-    # hosts come from deploy_target_value FILE ODYSSEY_SSH_TARGET (1.1); SOURCE_SERVER / DEST_SERVER override them
-    # exit 2 when the source file is unreadable; the destination file is optional in this mode
-Inventaire, sur la source, en une seule session `ssh` et avec `set +x` : noms de clés du fichier env (`cut -d=
--f1 /etc/odyssey-music.env | sort`), valeur de `APNS_PRIVATE_KEY_PATH` seule (un chemin) avec existence et taille
-du fichier ; `ls -la /var/lib/track1-mobile` et `du -sh` ; `systemctl list-units --type=service --state=running
---no-legend` ; `ss -ltnp` ; `ls /etc/nginx/sites-enabled/` ; `grep -c . /root/.ssh/authorized_keys` ; `node
---version` ; `df -h /opt /var/lib`. En local : `ssh-add -L`
-(clés publiques de l'agent, pour copier la clé CI en 3.5) et, si le fichier destination existe, `ssh DEST true`
-(joignabilité). Sortie en texte lisible, sections titrées.
+    npx tsx scripts/pull-public-nodes.ts [--apply] [--out-dir <dir>] [--limit <n>] [--delay-ms <ms>]
+    # env: ODYSSEY_TARGET_FILE (default deploy/target.env), REPO_CACHE_DIR (default cache)
+    # exit 0  validation passed (refused slugs are listed, they do not fail the run)
+    #      1  the validator failed, or a copy met an existing file: nothing (more) is copied
+    #      2  usage error, bad target file, data.json unreadable or invalid -- before any node request
+
+    export type TargetResult = { ok: true; origin: string } | { ok: false; error: string };
+    export function readPublicOrigin(targetFile: string): TargetResult;
+    export interface RefusedSlug { slug: string; reason: string }
+    export interface PullPublicReport {
+      listed: number; inRepo: number; notFetched: number;          // notFetched: cut by --limit
+      refused: RefusedSlug[];
+      new: string[]; changed: string[]; superseded: string[]; tombstoned: string[];
+      validation: "passed" | "failed"; copied: string[];
+    }
+    export interface PullPublicDeps { fetch: typeof fetch; sleep(ms: number): Promise<void> }
+    export async function pullPublicNodes(opts: {
+      origin: string; repoCacheDir: string; outDir: string; apply: boolean;
+      limit?: number; delayMs: number; timeoutMs: number;
+    }, deps: PullPublicDeps): Promise<PullPublicReport>;
+    export async function main(argv: readonly string[]): Promise<number>;
+
+Règles :
+1. **Origine** : seulement `ODYSSEY_PUBLIC_ORIGIN` du fichier cible, lu avec la règle de format de 1.1 (lignes
+   `^[A-Z_]+=[^[:space:]]+$`, `#`, vides ; origine `^https://[a-z0-9.-]+$`, ni chemin ni barre finale). Aucune
+   autre source : ni argument, ni variable d'environnement d'origine.
+2. **Requêtes** : uniquement `<origine>/api/odyssey/data.json` et
+   `<origine>/api/odyssey/node/<encodeURIComponent(slug)>` ; `redirect: "error"` ; après chaque réponse,
+   `new URL(response.url).origin` doit égaler l'origine ; `AbortSignal.timeout(timeoutMs)` (15 000 ms) ; une
+   requête à la fois, `delayMs` (300 ms par défaut) entre deux ; une seule nouvelle tentative, après 2 s, sur
+   erreur réseau ou 5xx, aucune sur 4xx ; en-tête `User-Agent: odyssey-music pull-public-nodes`.
+3. **Liste** : `data.json` ≤ 64 Mio, validé par un schéma Zod minimal (`nodes: { id: string }[]`,
+   `quarantine?: { id: string }[]`, le reste ignoré) ; slugs = union dédoublonnée de `nodes[].id` et
+   `quarantine[].id` ; un id qui échoue `isValidSlug` (`src/slug.ts`) est refusé (`invalid slug`) et jamais mis
+   dans une URL.
+4. **Sélection** : un slug dont `cache/nodes/` a déjà le fichier (`nodePath`) n'est jamais demandé ; `--limit`
+   borne le nombre de slugs absents demandés (essais).
+5. **Réponse d'un nœud** : statut 200, sinon refusé (`not cached` pour 404, `http <code>` sinon) ; corps
+   ≤ `MAX_NODE_BYTES`, JSON, enveloppe Zod `{ source: string, node: { slug: string } }` (le reste du nœud
+   passe tel quel) et `node.slug === slug`, sinon refusé avec la raison. Accepté : écrit dans
+   `<outDir>/pulled/nodes/<type>/<body>.json` au format disque du dépôt, `JSON.stringify(node, null, 2)` suivi
+   d'un saut de ligne (`jsonText`, `src/cache.ts:829`).
+6. **Validation** : `main([<outDir>/pulled, repoCacheDir, "--out-dir", outDir])` de
+   `scripts/ci/pull-cache-validate.ts`, puis lecture de `new.txt`, `changed.txt`, `superseded.txt`,
+   `tombstoned.txt`. `changed` est vide par construction (seuls les absents sont demandés) ; il est affiché pour
+   rester lisible à côté de `pull-cache`.
+7. **Écriture** : sans `--apply`, rien hors de `outDir`. Avec `--apply` et une validation passée, chaque slug de
+   `new.txt` est copié de `<outDir>/pulled` vers `repoCacheDir/nodes/...` par `writeFile` avec `flag: "wx"`
+   (un fichier apparu entre-temps est une erreur, jamais écrasé), mode 644. Validation échouée : aucune copie.
+8. **Rapport** : sur la sortie standard et dans `<outDir>/report.json` ; il vérifie et affiche
+   `listed = inRepo + new + superseded + tombstoned + refused + notFetched`, et liste chaque refus avec sa
+   raison. Jamais le contenu d'un nœud dans le journal : slugs et raisons seulement.
 
 ## Critères d'acceptation
-- [ ] Avec un faux `ssh` qui répond depuis un dossier de fixtures (un fichier env de six lignes, un dossier
-      d'état de trois fichiers), la sortie contient les six noms de clés et aucune des six valeurs.
-- [ ] La sortie contient la valeur de `APNS_PRIVATE_KEY_PATH` et la ligne de taille du fichier, et rien du
-      contenu du fichier.
-- [ ] Sans fichier destination, le script sort en 0 et n'appelle `ssh` que vers la source ; avec un fichier
-      destination, il appelle `ssh DEST true` et rapporte le résultat.
-- [ ] `--apply` sort en 2 avec « not implemented » ; tout autre argument sort en 2 avec l'usage.
-- [ ] Le script contient `set +x` et aucune commande `cat`, `echo` ou `printf` dont l'argument est le fichier
-      env (assertion texte).
+- [ ] Sans `--apply`, aucun fichier n'est créé ni modifié hors de `outDir` (empreinte du cache temporaire
+      identique avant et après).
+- [ ] Avec `--apply`, seuls les slugs de `new.txt` sont écrits, octet pour octet `JSON.stringify(node, null, 2)`
+      + `\n` ; un fichier déjà présent à la destination n'est pas écrasé et le script sort en 1.
+- [ ] Un slug déjà présent dans le cache du dépôt n'est jamais demandé (journal du `fetch` injecté).
+- [ ] Une réponse redirigée, ou dont `response.url` a une autre origine, est refusée ; `--origin ...` ou toute
+      option inconnue sort en 2 ; un fichier cible sans `ODYSSEY_PUBLIC_ORIGIN`, ou avec `http://` ou un chemin,
+      sort en 2 avant tout `fetch`.
+- [ ] 404, 500 (après une seule nouvelle tentative), délai dépassé, corps trop gros, corps non JSON, enveloppe
+      sans `node`, `node.slug` différent du slug demandé : chacun est refusé avec sa raison, les autres slugs
+      continuent.
+- [ ] Un nœud qui échoue la validation (`nodePayloadSchema`, champ que le schéma retirerait) fait échouer le
+      lot : sortie 1, rien de copié, même avec `--apply`.
+- [ ] Un id de `quarantine` absent du dépôt est demandé comme les autres.
+- [ ] L'égalité du rapport tient dans chaque test ; `report.json` existe ; `sleep` est appelé avec `delayMs`
+      entre deux requêtes et aucune requête n'est concurrente.
+- [ ] Un nœud committé quelconque de `cache/nodes/`, relu puis réécrit par la fonction de sérialisation du
+      script, donne les mêmes octets.
 - [ ] `npm run check` est vert.
 
 ## Tests attendus
-- unitaire : `test/migrate-state.test.ts` — les cinq critères, faux `ssh` qui exécute la commande reçue dans un
-  dossier de fixtures après réécriture des chemins absolus (`/etc`, `/var/lib`, `/root`) vers ce dossier.
-- intégration : 3.5, sur les vrais serveurs.
+- unitaire : `test/pull-public-nodes.test.ts` — `fetch` et `sleep` injectés (frontière externe), vrais dossiers
+  temporaires, vrai `pull-cache-validate.ts` (on ne mocke pas ce qu'on possède) ; réponses construites à partir
+  d'un nœud committé.
+- intégration : 3.2, sur la vraie origine, en aperçu puis en `--apply`.
 
 ## Tier de risque
-tier/3 — `deploy/`, lit un fichier de secrets.
+tier/2 — script hors `deploy/` et `.github/` ; il n'écrit dans `cache/` qu'avec `--apply`, par la validation
+existante, et sans jamais écraser. Diff ≤ 300 lignes, tests compris.
 
 ## Notes d'implémentation
-- Reprendre le style de `deploy/pull-cache.sh` (usage, codes de sortie, un seul argument accepté).
-- Le point d'injection pour les tests est le `PATH` (faux `ssh`) et un `FS_ROOT` facultatif que le bloc distant
-  préfixe à ses chemins, comme en 2.3.
+- Aucune dépendance nouvelle : `fetch` global de Node 20, `zod` déjà là. Exporter les fonctions nommées, pas
+  d'export par défaut ; le point d'entrée suit le modèle `pathToFileURL(process.argv[1])` de
+  `pull-cache-validate.ts`.
+- Chaque `GET /node/<slug>` déclenche `imageService.warm` côté ami (mise en file des pochettes manquantes),
+  comme toute visite : accepté, le délai entre requêtes reste poli.
+- Pour viser une cible qui n'est plus dans `deploy/target.env` (dernier passage 5.1, après 4.1) :
+  `git show a702ed88:deploy/target.env > <tmp>/old-target.env` puis `ODYSSEY_TARGET_FILE=<tmp>/old-target.env`.
+  Le script ne connaît aucun hôte en dur.
+- Commentaires en anglais, datés, qui disent pourquoi (l'API publique comme seule source, 2026-12-01).
 ```
 
-### TRA-883 (3.3) — Ajouter `--apply` à `deploy/migrate-state.sh` : copie des trois états
+### TRA-816 (3.2) — Ramener dans le dépôt les nœuds créés en prod, par l'API publique
 
 ```markdown
 ## Contexte
-Les trois états de la prod (fichier env, clé `.p8` qu'il nomme, `/var/lib/track1-mobile`) doivent passer de
-l'ancien serveur au nouveau sans transiter par un humain ni par un journal. Ce ticket ajoute le mode `--apply`
-au script de 3.2. Le cache de nœuds ne passe pas par là (D6). Plan : docs/plans/sortie-dropcliff.md#partie-3
-(décision D5, risque R2).
+Ticket existant (projet P-TRA-11, In Progress, bloqué). Sa fiche précédente lançait `bash deploy/pull-cache.sh`,
+qui lit l'ancien serveur par SSH : personne n'a cet accès (D-R4, fait du 2026-12-01). Il devient une tâche de
+données : exécuter `scripts/pull-public-nodes.ts` (3.1) contre l'API publique de l'ancienne prod et ouvrir la
+PR des nœuds ajoutés. Il ne demande ni `ssh-agent` ni Raphael. TRA-817 (traduction des nœuds rapatriés) en
+dépend. Plan : docs/plans/sortie-dropcliff.md#partie-3 (D6, D8 ; risque R12).
 
 ## Portée
-Fichiers à modifier :
-- `deploy/migrate-state.sh` — mode `--apply`, option `--force`
-- `test/migrate-state.test.ts` — nouveaux cas
+Fichiers créés par la PR : `cache/nodes/<type>/<body>.json`, ajouts uniquement.
 Hors-scope explicite :
-- Le cache de nœuds ; `deploy-server.sh` ; la mise en service (3.6).
+- Toute modification ou suppression d'un fichier existant de `cache/` ; aucune édition de nœud à la main.
+- Tout code ; `l10n` (TRA-817) ; `_metrics` (facultatif, absent de l'API).
 
 ## Contrat
-    bash deploy/migrate-state.sh --apply [--force]
-    # exit 2 before anything when: the destination file is missing; SOURCE and DEST name the same host
-    # exit 3 when the destination already has /etc/odyssey-music.env and --force is absent
-Ordre, `set +x` imposé, aucune valeur dans une variable du shell : `ssh DEST 'systemctl stop
-odyssey-server.service 2>/dev/null || true'` ; env : `ssh SOURCE 'cat /etc/odyssey-music.env' | ssh DEST 'umask
-077; cat > /etc/odyssey-music.env.tmp && mv -f /etc/odyssey-music.env.tmp /etc/odyssey-music.env'` ; `.p8` :
-chemin lu par `ssh SOURCE "sed -n 's/^APNS_PRIVATE_KEY_PATH=//p' /etc/odyssey-music.env"`, puis, s'il est non
-vide, `ssh SOURCE cat <chemin> | ssh DEST 'umask 077; mkdir -p <dossier>; cat > <chemin>'` ; état : `rsync -az
---delete SOURCE:/var/lib/track1-mobile/ "$TMP/"` puis `rsync -az --delete "$TMP/" DEST:/var/lib/track1-mobile/`,
-`TMP` créé par `mktemp -d` en 0700 et supprimé par un `trap` ; `ssh DEST 'chmod 700 /var/lib/track1-mobile;
-chown -R root:root /var/lib/track1-mobile'` ; `ssh DEST 'systemctl start odyssey-server.service 2>/dev/null ||
-true'` (l'unité n'existe pas encore au premier passage). Vérification finale, imprimée : nombre de lignes
-`KEY=` du fichier env identique des deux côtés, `sha256sum` du `.p8` identique, liste des fichiers de l'état
-identique. Un écart fait sortir en 4.
+1. `git checkout main && git pull` ; 3.1 est mergé. Avant 4.1, `deploy/target.env` nomme l'ancienne prod :
+   aucune variable à poser. Après 4.1 : `ODYSSEY_TARGET_FILE` vers `git show a702ed88:deploy/target.env`
+   (note de 3.1).
+2. Aperçu : `npx tsx scripts/pull-public-nodes.ts --out-dir <scratch>` ; relire le rapport (décomptes, refus).
+3. `npx tsx scripts/pull-public-nodes.ts --apply --out-dir <scratch>`.
+4. `npm run check` et `npm run audit:cache`.
+5. Branche, commit conventionnel `chore(cache): …` avec `Refs TRA-816`, PR avec le rapport.
 
 ## Critères d'acceptation
-- [ ] Avec les fixtures de 3.2 et un faux `ssh` qui écrit dans un dossier destination, le fichier env de
-      destination est identique à la source, en 600 ; le `.p8` est copié au même chemin, en 600 ; les trois
-      fichiers d'état sont présents.
-- [ ] Même hôte source et destination → sortie 2 sans aucun appel `ssh`.
-- [ ] Fichier env déjà présent côté destination → sortie 3 avant toute écriture ; avec `--force`, la copie a
-      lieu.
-- [ ] La sortie standard et la sortie d'erreur ne contiennent aucune des valeurs des fixtures (secrets et
-      contenu du `.p8`).
-- [ ] Le dossier temporaire n'existe plus à la fin, même quand une étape échoue.
-- [ ] Une étape de copie en échec arrête le script avant `systemctl start` ; une vérification finale en écart
-      sort en 4.
-- [ ] `npm run check` est vert.
+- [ ] `cache/nodes/track/idioteque--radiohead.json` existe.
+- [ ] Le diff de la PR ne contient que des ajouts sous `cache/nodes/` (`git diff --name-status main...` ne
+      montre que des `A`, tous sous `cache/nodes/`).
+- [ ] `npm run check` et `npm run audit:cache` sont verts.
+- [ ] Le corps de la PR donne les décomptes `listed`, `inRepo`, `new`, `changed`, `superseded`, `tombstoned`,
+      refusés, l'égalité du rapport, l'écart avec les 209 nœuds comptés le 2026-11-23 expliqué, et chaque slug
+      refusé avec sa raison.
 
 ## Tests attendus
-- unitaire : `test/migrate-state.test.ts` — les six critères ; faux `ssh` et faux `rsync` (qui délègue au vrai
-  `rsync` local, comme `test/pull-cache-script.test.ts`).
-- intégration : 3.5.
+- aucun nouveau test : les contrôles ci-dessus, et `report.json` joint à la PR (ou collé).
 
 ## Tier de risque
-tier/3 — `deploy/`, copie de secrets. Diff ≤ 200 lignes.
+tier/2 — données du cache : ajouts seulement, validés par `pull-cache-validate.ts` et l'audit.
 
 ## Notes d'implémentation
-- Deux `ssh` reliés par un tube : jamais `$(ssh … cat …)` dans une variable, pour que `set -x` accidentel ou un
-  `ps` ne montre rien.
-- Si `APNS_PRIVATE_KEY_PATH` est vide, le dire dans la sortie et continuer.
+- Si la validation échoue sur un nœud, le lot entier est bloqué (règle de `pull-cache`) : ne pas corriger le
+  fichier (interdit par `CLAUDE.md`), s'arrêter, rapporter le slug et le message, ouvrir un ticket de suite.
+- Un refus `not cached` sur un slug listé par `data.json` signale un cache qui a bougé entre les deux requêtes :
+  relancer une fois l'aperçu avant de conclure.
 ```
 
-### TRA-884 (3.4) — Écrire `.github/workflows/migrate-state.yml`
+### TRA-886 (3.3) — Action de Raphael : amorcer les secrets et premier déploiement sur le nouveau serveur
 
 ```markdown
 ## Contexte
-Le compte DigitalOcean est à l'ami (D-R4) : seul le secret `DEPLOY_SSH_KEY` atteint l'ancien serveur. Ce
-workflow manuel exécute `migrate-state.sh` depuis la CI : inventaire toujours, copie seulement sur un booléen.
-Plan : docs/plans/sortie-dropcliff.md#partie-3 (décisions D4, D5).
+Le nouveau serveur a son nginx, son certificat et ses deux clés (2.6). Il lui manque le fichier env, la clé
+APNs, le code, l'unité systemd et le cache. Rien ne vient de l'ancien serveur (D5, révisé le 2026-12-01) : le
+fichier env est écrit par `bootstrap-env.sh` (2.4) depuis le `.env` local de Raphael, la clé APNs est neuve,
+`/var/lib/track1-mobile` démarre vide (créé en 0700 par la provision), le cache est celui du dépôt après
+TRA-816 (3.2). `deploy-server.sh` copie `cache/` quand `/opt/odyssey-music/cache/nodes` manque (l.81-82) : il
+faut donc 3.2, 1.7 et 1.8 mergés et `main` à jour. Plan : docs/plans/sortie-dropcliff.md#partie-3 (D5, D6).
+**Action de Raphael** : exige un poste avec `ssh-agent` et le `.env` local, son compte Apple Developer, `main`
+à jour et propre (gardes l.34-43).
 
 ## Portée
-Fichiers à créer :
-- `.github/workflows/migrate-state.yml`
-- `test/migrate-state-workflow.test.ts`
-Fichiers à modifier :
-- `test/native-ci-triggers.test.ts` — table `HOSTED` : ajouter `migrate-state.yml` (« files every workflow in
-  exactly one table »)
-Hors-scope explicite :
-- `deploy/migrate-state.sh` (3.2, 3.3) ; les autres workflows.
+Aucun fichier du dépôt (le `.env` local n'est pas versionné). Hors-scope explicite : `deploy/target.env` (4.1),
+les topics `studio.ciree.*` (6.3).
 
 ## Contrat
-`on: workflow_dispatch` avec deux inputs booléens, `apply` et `force`, défaut `false` ; `runs-on:
-ubuntu-latest`  ; `timeout-minutes: 30` ; `concurrency: deploy-prod`
-sans annulation ; `permissions: contents: read`. Étapes : checkout ; une étape `Read deployment targets` qui
-lit `deploy/target.env` et `deploy/target.next.env` avec la règle de 1.1 et pose `SOURCE_SSH_HOST`,
-`DEST_SSH_HOST` dans `$GITHUB_ENV` ; l'étape SSH de `deploy.yml` reprise mot pour mot, où `ssh-keyscan -H` reçoit
-les deux hôtes ; `bash deploy/migrate-state.sh` (inventaire, toujours) avec sortie dans un fichier publié en
-artefact ; `if: inputs.apply` → `bash deploy/migrate-state.sh --apply` plus `--force` si `inputs.force`, les
-deux booléens traduits en arguments par un `if` shell sur des variables d'environnement, jamais par
-interpolation dans le corps `run:` ; arrêt de l'agent SSH inconditionnel.
-
-## Critères d'acceptation
-- [ ] Les inputs sont deux booléens et rien d'autre ; aucun `${{ inputs.* }}` dans un corps `run:` ; aucune
-      valeur `SERVER*` ou `*_TARGET_FILE` dérivée d'un input (mêmes assertions que
-      `sync-genre-cache-workflow.test.ts`).
-- [ ] L'étape SSH est identique mot pour mot à celle de `deploy.yml`, hors la ligne `ssh-keyscan`.
-- [ ] L'inventaire tourne et est publié en artefact même si la copie échoue ; la copie est conditionnée par
-      `inputs.apply` seul.
-- [ ] `concurrency: deploy-prod`, `timeout-minutes: 30`, `permissions` en lecture seule.
-- [ ] `npm run check` est vert.
-
-## Tests attendus
-- unitaire : `test/migrate-state-workflow.test.ts`, en texte, sur le modèle de `pull-cache-workflow.test.ts`.
-- intégration : 3.5.
-
-## Tier de risque
-tier/3 — `.github/`, secrets.
-
-## Notes d'implémentation
-- Un nouveau fichier de workflow est actif dès qu'il est sur `main` ; rien à ajouter à `enable-workflows.yml`.
-- `test/native-ci-triggers.test.ts` lit tous les workflows : vérifier qu'il n'impose pas de contrainte au
-  nouveau fichier (déclencheur manuel seulement).
-```
-
-### TRA-885 (3.5) — Action de Raphael : autoriser la clé CI sur le nouveau serveur, lire l'inventaire, copier les états
-
-```markdown
-## Contexte
-La CI doit atteindre les deux serveurs pour copier les états (D4). Raphael lit la clé publique CI dans
-l'inventaire, l'autorise sur le nouveau serveur par le fichier committé, puis lance la copie. C'est le moment
-où l'on apprend ce que l'ancien serveur contient vraiment. Plan : docs/plans/sortie-dropcliff.md#partie-3.
-**Action de Raphael** : exige un poste avec `ssh-agent` (clé du nouveau serveur) et les droits GitHub pour
-lancer un `workflow_dispatch`.
-
-## Portée
-Fichiers à modifier (PR de deux lignes ouverte par Raphael) :
-- `deploy/server/authorized_keys` — la clé publique CI, commentaire `odyssey-ci-deploy (legacy, rotate at
-  cutover)`
-Hors-scope explicite :
-- Tout fichier de `cache/` (TRA-816 s'en charge).
-
-## Contrat
-1. Lancer `migrate-state` sans `apply`. Dans l'artefact : copier la ligne `ssh-add -L` (clé publique CI) ;
-   relever la liste des clés env et la taille de `/var/lib/track1-mobile`.
-2. PR : ajouter la clé CI à `deploy/server/authorized_keys` ; merge ; `ODYSSEY_TARGET_FILE=deploy/target.next.env
-   bash deploy/provision-server.sh` (rejoue, applique les clés).
-3. Lancer `migrate-state` avec `apply`.
-4. Vérifier depuis le Mac : `ssh root@track1.ciree.studio 'grep -c "^[A-Z_]*=" /etc/odyssey-music.env; ls -la
-   /var/lib/track1-mobile; stat -c %a /etc/odyssey-music.env'`.
-
-## Critères d'acceptation
-- [ ] Le ticket Linear contient la liste des noms de clés de l'ancien fichier env (jamais les valeurs) et la
-      taille de l'état.
-- [ ] Le nombre de clés env sur le nouveau serveur égale celui de l'inventaire ; le fichier est en 600.
-- [ ] `/var/lib/track1-mobile` sur le nouveau serveur liste les mêmes fichiers que l'inventaire, en 0700.
-- [ ] Le `.p8` existe au chemin nommé par `APNS_PRIVATE_KEY_PATH`, en 600.
-- [ ] Le job `migrate-state` est vert et son journal ne montre aucune valeur de secret (relecture par Raphael).
-
-## Tests attendus
-- aucun en CI ; preuves ci-dessus dans le ticket.
-
-## Tier de risque
-tier/3 — action sur la prod, secrets.
-
-## Notes d'implémentation
-- Si l'ancien serveur refuse les connexions depuis GitHub (ufw), le noter et demander à l'ami d'ouvrir le
-  port 22 aux IP GitHub ou d'ajouter la clé publique de Raphael à `root`.
-```
-
-### TRA-886 (3.6) — Action de Raphael : premier déploiement sur le nouveau serveur
-
-```markdown
-## Contexte
-Le nouveau serveur a ses états (3.5) et son nginx (2.6) ; il lui manque le code, l'unité systemd et le cache.
-`deploy-server.sh` fait tout cela et copie `cache/` quand `/opt/odyssey-music/cache/nodes` manque (l.81-82) :
-il faut donc que TRA-816, 1.7 et 1.8 soient mergés et `main` à jour, pour que le nouveau serveur démarre
-avec tous les nœuds et sans yt-dlp.
-Plan : docs/plans/sortie-dropcliff.md#partie-3 (décision D6).
-**Action de Raphael** : exige un poste avec `ssh-agent`, `main` à jour et propre (gardes l.34-43).
-
-## Portée
-Aucun fichier du dépôt. Hors-scope explicite : `deploy/target.env` (4.1).
-
-## Contrat
-1. `git checkout main && git pull` ; vérifier que la PR de TRA-816 est mergée.
-2. `ODYSSEY_TARGET_FILE=deploy/target.next.env bash deploy/deploy-server.sh`.
-3. `ODYSSEY_TARGET_FILE=deploy/target.next.env bash scripts/deploy-web.sh`.
-4. Fumées : `curl -fsS https://track1.ciree.studio/api/odyssey/health`, `/api/odyssey/version`,
+1. Apple Developer → Certificates, Identifiers & Profiles → Keys : nouvelle clé avec le service APNs ;
+   télécharger le `.p8` (une seule fois possible) ; noter Key ID et Team ID.
+2. `.env` local : `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY_PATH` (chemin serveur documenté dans
+   `docs/server.md`, 2.5), les topics actuels `APNS_TOPIC_PRODUCTION` / `APNS_TOPIC_PREVIEW` (changés en 6.3), et
+   les `MOBILE_*` voulus ; les trois clés Gemini, Tavily, Firecrawl y sont déjà.
+3. `scp` du `.p8` vers `APNS_PRIVATE_KEY_PATH` sur le nouveau serveur, puis `chmod 600`.
+4. `ODYSSEY_TARGET_FILE=deploy/target.next.env bash deploy/bootstrap-env.sh` (aucun fichier distant : pas de
+   `--force`).
+5. `git checkout main && git pull` ; vérifier que la PR de TRA-816 est mergée.
+6. `ODYSSEY_TARGET_FILE=deploy/target.next.env bash deploy/deploy-server.sh`.
+7. `ODYSSEY_TARGET_FILE=deploy/target.next.env bash scripts/deploy-web.sh`.
+8. Fumées : `curl -fsS https://track1.ciree.studio/api/odyssey/health`, `/api/odyssey/version`,
    `/api/odyssey/mobile/v1/catalog`, `/labs/odyssey/` ; ouvrir la page dans un navigateur, chercher un artiste.
 
 ## Critères d'acceptation
+- [ ] `ssh root@track1.ciree.studio 'stat -c %a /etc/odyssey-music.env; grep -o "^[A-Z_]*=" /etc/odyssey-music.env'`
+      : mode 600, les trois clés requises, les deux constantes, les variables APNs (noms seulement dans le
+      ticket, jamais les valeurs).
+- [ ] Le `.p8` existe au chemin nommé par `APNS_PRIVATE_KEY_PATH`, en 600 ; `/var/lib/track1-mobile` est en 0700.
 - [ ] `/api/odyssey/health` rend `ok:true` ; `/api/odyssey/version` rend `git rev-parse HEAD` de `main`.
 - [ ] `/api/odyssey/mobile/v1/catalog` répond 200 ; `/labs/odyssey/` affiche la page et la recherche répond.
-- [ ] `curl -s https://track1.ciree.studio/api/odyssey/data.json | jq '.nodes | length'` égale le nombre de fichiers de
-      `cache/nodes/` sur `main` (à un nœud près si une matérialisation a eu lieu entre-temps).
+- [ ] `curl -s https://track1.ciree.studio/api/odyssey/data.json | jq '(.nodes | length) + (.quarantine // [] | length)'`
+      égale le nombre de fichiers de `cache/nodes/` sur `main` (à un nœud près si une matérialisation a eu
+      lieu entre-temps).
 - [ ] `ssh root@track1.ciree.studio 'systemctl is-active odyssey-server.service; journalctl -u odyssey-server -n 30'` :
       actif, aucune erreur APNs ni « registry unavailable ».
 - [ ] Le script a confirmé la route nginx (grep récursif de 1.1) et le `/health` local.
@@ -1552,13 +1520,15 @@ Aucun fichier du dépôt. Hors-scope explicite : `deploy/target.env` (4.1).
 - aucun en CI ; sorties des fumées dans le ticket.
 
 ## Tier de risque
-tier/3 — mise en service d'une prod.
+tier/3 — mise en service d'une prod, secrets.
 
 ## Notes d'implémentation
 - `deploy-server.sh` l.87 rapatrie le cache serveur dans le dépôt local avec `--ignore-existing` : sur un
   serveur neuf, rien ne revient ; vérifier `git status` propre après.
 - Après 1.7 et 1.8, `/stream/` et `/resolve/` n'existent plus et yt-dlp n'est pas installé : ne pas les
   chercher dans les fumées.
+- L'ancienne clé APNs reste chez l'ami ; elle ne nous sert plus. L'app native n'enregistre aucun jeton push :
+  un store vide ne perd rien.
 ```
 
 ### TRA-887 (4.1) — Basculer `deploy/target.env` sur le nouveau serveur, garder l'ancien dans `deploy/target.legacy.env`
