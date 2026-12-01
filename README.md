@@ -23,7 +23,6 @@ Node shape, edge cardinality, edge target constraints, teaser fields, and graph-
 - `src/cache.ts` stores validated node JSON by slug and applies reverse-edge updates.
 - `src/cache-index.ts` builds the in-memory autocomplete/cache reconciliation index.
 - `src/graph.ts` builds `/data.json` and generated graph JSON from the cache.
-- `src/stream.ts` serves cached m4a audio with HTTP Range support through a yt-dlp bridge.
 
 The legacy multi-turn agent loop is isolated under `src/legacy/`. Active server, crawler, scripts, and live tests use `runPipeline()`.
 
@@ -51,8 +50,6 @@ until that task is verified.
 - `GET /search?q=...&type=...`
 - `POST /materialize` with `{ "type": "...", "name": "...", "disambiguator"?: "...", "mbid"?: "..." }`
 - `GET /links/:slug`
-- `GET /resolve/:trackSlug`
-- `GET /stream/:videoId`
 
 `/materialize` accepts structured `{type, name}` only. `/node/:slug` serves cache hits and refreshes stale nodes via `runPipeline()` according to the configured node TTL.
 
