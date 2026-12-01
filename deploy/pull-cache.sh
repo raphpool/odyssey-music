@@ -27,8 +27,9 @@ set -euo pipefail
 # Exit: 0 ok, 1 validation failed (nothing copied), 2 usage or read error; a failed pull exits with rsync's
 # own status (nothing copied either).
 
-SERVER="${SERVER:-root@46.101.167.241}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$REPO_ROOT/deploy/target.sh"
+load_deploy_target # TRA-868: SERVER comes from deploy/target.env, the caller's SERVER wins
 REPO_CACHE_DIR="${REPO_CACHE_DIR:-$REPO_ROOT/cache}"
 SERVER_CACHE_REMOTE="${SERVER_CACHE_REMOTE:-/opt/odyssey-music/cache}"
 
