@@ -28,12 +28,6 @@ export const serverConfig = {
 	mobileApnsPushEnabled: process.env.MOBILE_APNS_PUSH_ENABLED === "true",
 };
 
-export const streamConfig = {
-	cacheDir: envString("STREAM_CACHE_DIR", join(serverConfig.cacheDir, "..", "stream-cache")),
-	maxCacheBytes: envInt("STREAM_CACHE_MAX_BYTES", 5 * 1024 * 1024 * 1024),
-	ytdlpBridgeUrl: envString("YTDLP_BRIDGE_URL", "http://127.0.0.1:18889"),
-};
-
 export const musicBrainzConfig = {
 	baseUrl: envString("MB_BASE_URL", "https://musicbrainz.org/ws/2"),
 	// 2026-10-19 (TRA-626): the default used to carry a personal e-mail address, sent in a header on every

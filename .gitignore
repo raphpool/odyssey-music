@@ -19,10 +19,9 @@ out/
 # every cached file is a real grounded node, never a stub.
 #
 # Resolver sidecars are the exception: they are derived, re-resolvable lookups
-# against third-party catalogs (YouTube video ids, Spotify/Apple Music links),
+# against third-party catalogs (Spotify/Apple Music links),
 # not knowledge. They live next to the cache so the server can reuse them across
 # restarts, but versioning them would churn the repo with data we can regenerate.
-cache/youtube/
 cache/links/
 cache/images/
 

@@ -34,7 +34,7 @@ déploiement, jamais édité à la main.
 
 ## Données et schéma
 - `cache/` **est committé** : c'est la base de connaissance du projet
-- Les sidecars de résolveurs (`cache/youtube/`, `cache/links/`) sont ignorés :
+- Les sidecars de résolveurs (`cache/links/`) sont ignorés :
   dérivés et régénérables
 - Toute écriture de nœud passe par la validation Zod de `src/schemas.ts`, qui
   **supprime les champs non déclarés** — un champ absent du schéma n'atteint jamais

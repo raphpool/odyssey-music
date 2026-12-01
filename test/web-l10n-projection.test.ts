@@ -101,7 +101,6 @@ beforeAll(async () => {
 			PORT: String(port),
 			ODYSSEY_CACHE_DIR: cacheDir,
 			MOBILE_STATE_DIR: join(directory, "mobile-state"),
-			STREAM_CACHE_DIR: join(directory, "stream-cache"),
 			GEMINI_API_KEY: "test-gemini-key",
 			TAVILY_API_KEY: "test-tavily-key",
 			FIRECRAWL_API_KEY: "test-firecrawl-key",

@@ -311,10 +311,10 @@ fi
 # while read` (rather than xargs) never runs the pipeline's tail on an empty listing, so an empty
 # cache still yields a deterministic hash instead of hanging or erroring. `set -o pipefail` on the
 # remote shell (TRA-271 nit) makes a failed read of one file fail the whole pipeline instead of
-# silently hashing a partial tree; excluding youtube/ and links/ (TRA-271 nit) keeps the fingerprint
+# silently hashing a partial tree; excluding links/ (TRA-271 nit) keeps the fingerprint
 # stable across resolver sidecar churn the CLAUDE.md conventions already treat as regenerable.
 remote_hash() {
-	ssh "$SERVER" "set -o pipefail; find '$SERVER_CACHE_REMOTE' -type f -name '*.json' -not -path '$SERVER_CACHE_REMOTE/youtube/*' -not -path '$SERVER_CACHE_REMOTE/links/*' | LC_ALL=C sort | while read -r f; do cat \"\$f\"; done | sha256sum | awk '{print \$1}'"
+	ssh "$SERVER" "set -o pipefail; find '$SERVER_CACHE_REMOTE' -type f -name '*.json' -not -path '$SERVER_CACHE_REMOTE/links/*' | LC_ALL=C sort | while read -r f; do cat \"\$f\"; done | sha256sum | awk '{print \$1}'"
 }
 
 # 2026-09-17 (independent review of TRA-271's own planning): the fingerprint used to be taken
