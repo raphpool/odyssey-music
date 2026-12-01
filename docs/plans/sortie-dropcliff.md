@@ -307,7 +307,7 @@ ligne sur un dépôt public ; il ne dépend que de 1.3 (mergé par #769) et, pou
 
 - [ ] TRA-868 1.1 [P] Déclarer la cible de déploiement dans `deploy/target.env` et la faire lire par les six scripts — tier/3, 3 pts
 - [ ] TRA-869 1.2 Lire `deploy/target.env` dans les trois workflows SSH — tier/3, 2 pts (après 1.1 et 1.3)
-- [ ] TRA-870 1.3 [P] Passer les quatre workflows Node sur `ubuntu-latest` et réactiver `pull-cache`, `sync-genre-cache`, `top-up-genres` — tier/3, 2 pts (débloque TRA-816)
+- [ ] TRA-870 1.3 [P] Passer les quatre workflows Node sur `ubuntu-latest` et réactiver `pull-cache`, `sync-genre-cache`, `top-up-genres` — tier/3, 2 pts (ne débloque plus TRA-816 : voir 3.2)
 - [ ] TRA-871 1.4 [P] Retirer les identifiants de bundle en dur de `src/env.ts` — tier/2, 1 pt
 - [ ] TRA-872 1.5 [P] Docs : désigner `deploy/target.env` comme seule adresse de la prod — tier/1, 1 pt
 - [ ] TRA-873 1.6 [P] Retirer le lecteur audio de la page web (`web/index.html`, `web/styles.css`, `web/design.html`) — tier/2, 2 pts
@@ -589,7 +589,7 @@ Fichiers à modifier :
 - `test/pull-cache-workflow.test.ts` — même nouvelle assertion
 - `test/deploy-target.test.ts` — l'absence de littéraux couvre aussi les trois workflows
 Hors-scope explicite :
-- `runs-on` des workflows (tickets 1.3 et 4.5).
+- `runs-on` des workflows (tickets 1.3 et 4.4).
 - `ios-testflight.yml`, `top-up-genres.yml`, `ci.yml`, `enable-workflows.yml`.
 - L'étape « ssh-agent + known_hosts » elle-même, hors la ligne `ssh-keyscan`.
 
@@ -632,11 +632,11 @@ tier/3 — `.github/`. Diff ≤ 200 lignes.
 ```markdown
 ## Contexte
 `deploy.yml:28`, `pull-cache.yml:36`, `sync-genre-cache.yml:31` et `top-up-genres.yml:60` ciblent
-`runs-on: [self-hosted, linux]`, des runners éteints depuis le 2026-10-24 ; les quatre workflows ont été
-désactivés à la main le 2026-11-01 et TRA-816 attend parce que personne ne peut lancer `pull-cache`. Raphael a
-décidé qu'aucun runner auto-hébergé ne reviendra (dépôt public, D-R5). Ce ticket les passe sur `ubuntu-latest`
-et réactive trois d'entre eux ; `deploy.yml` reste désactivé jusqu'à 4.5 (D7, risque R10). Plan :
-docs/plans/sortie-dropcliff.md#partie-1.
+`runs-on: [self-hosted, linux]`. *Correction du 2026-12-01* : ces runners Hetzner sont en ligne (le Mac seul est
+hors ligne) ; ce qui fait échouer chaque run depuis le 2026-10-24, c'est l'étape « Set up SSH », sur un secret
+`DEPLOY_SSH_KEY` supprimé. Raphael a décidé qu'aucun runner auto-hébergé ne reviendra (dépôt public, D-R5). Ce
+ticket les passe sur `ubuntu-latest` et réactive trois d'entre eux ; `deploy.yml` reste gelé jusqu'à 4.4 (D7,
+risque R10). Plan : docs/plans/sortie-dropcliff.md#partie-1.
 
 ## Portée
 Fichiers à modifier :
@@ -661,8 +661,9 @@ Hors-scope explicite :
 
 ## Contrat
 `runs-on: ubuntu-latest` dans les quatre jobs ; `enable-workflows.yml` énumère neuf workflows ; `deploy.yml`
-reste absent de cette liste et aucun autre mécanisme ne le réactive. Aucun `self-hosted` ne subsiste dans
-`.github/workflows/`, commentaires compris.
+reste absent de cette liste et aucun autre mécanisme ne le réactive (livré par #769 sous la forme
+`if: vars.DEPLOY_ENABLED == 'true'`, `deploy.yml` n'ayant jamais été désactivé dans l'onglet Actions). Aucun
+`self-hosted` ne subsiste dans `.github/workflows/`, commentaires compris (les restes : 1.9).
 
 ## Critères d'acceptation
 - [ ] `grep -rn self-hosted .github/workflows` ne rend rien (assertion ajoutée à
@@ -671,9 +672,9 @@ reste absent de cette liste et aucun autre mécanisme ne le réactive. Aucun `se
       les hôtes tournent sur `ubuntu-latest` dans chaque job, la liste réactivée est exactement les neuf
       attendus.
 - [ ] Après merge, `enable-workflows` a tourné (push sur `main`) et un `workflow_dispatch` de `pull-cache` sans
-      `apply` atteint l'étape `bash deploy/pull-cache.sh` (succès, ou échec SSH explicite si l'ancien serveur
-      refuse les IP GitHub : le noter dans TRA-816 et demander à l'ami d'ouvrir le pare-feu).
-- [ ] `deploy.yml` est toujours désactivé dans l'onglet Actions après le merge (capture dans la PR).
+      `apply` démarre sur `ubuntu-latest`. Révisé le 2026-12-01 : son échec à « Set up SSH » est attendu
+      (secret supprimé) et ne bloque rien ; TRA-816 passe par l'API publique (3.2).
+- [ ] `deploy.yml` ne déploie pas après le merge : le job est sauté par le gel `vars.DEPLOY_ENABLED`.
 - [ ] `npm run check` est vert.
 
 ## Tests attendus
@@ -932,7 +933,7 @@ posent plus `STREAM_CACHE_DIR`. Le sidecar `youtube/` n'est plus exclu de l'empr
 
 ## Tests attendus
 - unitaire : l'assertion d'absence ; les suites existantes citées.
-- intégration : aucune (3.6 déploie sans yt-dlp).
+- intégration : aucune (3.3 déploie sans yt-dlp).
 
 ## Tier de risque
 tier/3 — `deploy/`.
@@ -957,7 +958,8 @@ Fichiers à créer :
 - `test/server-cloud-init.test.ts`
 Hors-scope explicite :
 - nginx, certificats, dossiers d'état, clés autorisées : `provision-server.sh` (2.3).
-- Tout secret, toute clé publique : la clé de Raphael est fournie par la console Hetzner, la clé CI par 2.3.
+- Tout secret, toute clé publique : la clé de Raphael est fournie par la console Hetzner, la nouvelle clé CI
+  par le fichier de 2.3, rempli en 2.6.
 - `deploy/ci-runner/cloud-init.yaml` : inchangé.
 
 ## Contrat
@@ -990,7 +992,7 @@ tier/3 — `deploy/`.
 
 ## Notes d'implémentation
 - Reprendre la forme de `deploy/ci-runner/cloud-init.yaml` (`package_update`, `ssh_pwauth`, `runcmd` ufw,
-  swapfile) ; ce fichier est retiré en 5.7, après ce ticket.
+  swapfile) ; ce fichier est retiré en 1.10, après ce ticket.
 - Hetzner injecte la clé SSH choisie à la création dans `/root/.ssh/authorized_keys` : ne rien déclarer sous
   `users:`.
 ```
@@ -1063,7 +1065,8 @@ docs/plans/sortie-dropcliff.md#partie-2 (décisions D3, D4).
 ## Portée
 Fichiers à créer :
 - `deploy/provision-server.sh`
-- `deploy/server/authorized_keys` — vide hormis un commentaire d'en-tête (Raphael y ajoute sa clé en 2.6)
+- `deploy/server/authorized_keys` — vide hormis un commentaire d'en-tête qui annonce les deux entrées attendues
+  (Raphael y ajoute en 2.6 sa clé et la nouvelle clé CI `odyssey-ci-deploy`, D4 révisé le 2026-12-01)
 - `test/provision-server.test.ts`
 Hors-scope explicite :
 - `deploy/deploy-server.sh`, `deploy/bootstrap-env.sh` (2.4), les templates (2.2), `cloud-init.yaml` (2.1).
@@ -1091,6 +1094,8 @@ restauré et le script sort en erreur. Fumée locale : `curl -sS -o /dev/null -w
 ## Critères d'acceptation
 - [ ] Sans clé commune entre `deploy/server/authorized_keys` et `ssh-add -L`, le script sort en 2 avant tout
       `ssh`, avec un message qui dit pourquoi.
+- [ ] Avec deux clés dans le fichier dont une seule est chargée dans l'agent (cas réel : la clé CI n'est jamais
+      dans l'agent de Raphael), le garde passe et les deux clés sont écrites.
 - [ ] Le bloc distant, extrait du script par le test et exécuté par `bash` avec de faux `nginx`, `certbot`,
       `systemctl`, `cloud-init` et un préfixe de système de fichiers injecté, produit : les quatre dossiers aux
       bons modes, `authorized_keys` en 600 au contenu du fichier committé, le site bootstrap rendu avant l'appel
@@ -1126,8 +1131,9 @@ empilées (garde d'abord), chacune avec ses tests.
 `deploy/bootstrap-env.sh` écrit `/etc/odyssey-music.env` en entier (l.41-47) avec trois clés et trois
 constantes : rejoué sur la prod, il effacerait `MOBILE_*`, `APNS_*`, `EXPO_ACCESS_TOKEN` documentés dans
 `docs/track1-builds.md:215-250`. Il passe aussi les secrets sur la ligne de commande distante (l.34), visibles
-dans `ps`. Sur un serveur vierge, c'est pourtant le seul chemin pour créer le fichier sans copier l'ancien
-(D5, repli). Ce ticket le rend sûr et complet. Plan : docs/plans/sortie-dropcliff.md#partie-2 (risque R9).
+dans `ps`. C'est pourtant le seul chemin pour créer le fichier du nouveau serveur : l'ancien n'est lisible par
+personne (D5, révisé le 2026-12-01), et 3.3 l'utilise. Ce ticket le rend sûr et complet. Plan :
+docs/plans/sortie-dropcliff.md#partie-2 (risque R9).
 
 ## Portée
 Fichiers à modifier :
@@ -1205,12 +1211,14 @@ Hors-scope explicite :
 Sections, dans cet ordre : topologie (domaine, nginx et ses deux `location`, service `odyssey-server`,
 port 18792, chemins des trois états) ; créer un serveur (Hetzner, type, image, cloud-init de
 `deploy/server/cloud-init.yaml`, clé via la console, sauvegardes) ; fichiers cible (`deploy/target.env`,
-`ODYSSEY_TARGET_FILE`, `target.next.env`, `target.legacy.env`) ; provisionner (`provision-server.sh`,
-`TLS_EMAIL`, `--tls-staging`, `deploy/server/authorized_keys`) ; amorcer les secrets (`bootstrap-env.sh`, `scp`
-du `.p8`, ou `migrate-state.sh` depuis un serveur existant) ; déployer (`deploy-server.sh`,
-`scripts/deploy-web.sh`, fumées) ; états et sauvegardes (ce qui est régénérable, ce qui ne l'est pas, Hetzner
-backups, `/opt/odyssey-music-backups`) ; migrer d'un serveur à l'autre (ordre des parties 2 à 5 de ce plan) ;
-rotation des clés (fichier committé, secret `DEPLOY_SSH_KEY`) ; diagnostic (`journalctl -u odyssey-server`,
+`ODYSSEY_TARGET_FILE`, `target.next.env`, ancienne cible relue par `git show <sha>:deploy/target.env`) ;
+provisionner (`provision-server.sh`, `TLS_EMAIL`, `--tls-staging`, `deploy/server/authorized_keys` et ses deux
+clés) ; amorcer les secrets (`bootstrap-env.sh` depuis le `.env` local, création d'une clé APNs, `scp` du
+`.p8`) ; déployer (`deploy-server.sh`, `scripts/deploy-web.sh`, fumées) ; états et sauvegardes (ce qui est
+régénérable, ce qui ne l'est pas, Hetzner backups, `/opt/odyssey-music-backups`) ; migrer d'un serveur à
+l'autre (ordre des parties 2 à 5 de ce plan ; nœuds rapatriés par `scripts/pull-public-nodes.ts` quand
+l'ancien serveur n'est pas accessible) ; rotation des clés (générer une paire, fichier committé, provision,
+puis secret `DEPLOY_SSH_KEY`) ; diagnostic (`journalctl -u odyssey-server`,
 `nginx -t`, `certbot renew --dry-run`, `/health`, `/version`) ; retour arrière (snapshot Hetzner,
 re-déploiement d'un SHA).
 
@@ -1230,24 +1238,29 @@ re-déploiement d'un SHA).
 tier/1 — documentation (le test est un ajout de test).
 
 ## Notes d'implémentation
-- Écrire après 2.3, 2.4 et 3.3 pour citer les vraies options. Français ; identifiants en anglais.
+- Écrire après 2.3, 2.4 et 3.1 pour citer les vraies options. Français ; identifiants en anglais.
 ```
 
-### TRA-881 (2.6) — Action de Raphael : acheter le domaine, créer le serveur, poser le DNS, provisionner
+### TRA-881 (2.6) — Action de Raphael : DNS, serveur Hetzner, nouvelle clé CI, provision
 
 ```markdown
 ## Contexte
-Première action qui crée quelque chose hors du dépôt. Elle applique D-R1 et D-R2, et consomme 2.1 et 2.3. Elle ne
-touche pas à la prod actuelle. Plan : docs/plans/sortie-dropcliff.md#partie-2.
-**Action de Raphael** : exige son compte GoDaddy, son compte Hetzner et un poste avec `ssh-agent`.
+Première action qui crée quelque chose hors du dépôt. Elle applique D-R1, D-R2 et D4 (révisé le 2026-12-01 :
+l'ancienne clé CI n'existe plus, une nouvelle paire naît ici), et consomme 2.1 et 2.3. Elle ne touche pas à la
+prod actuelle. Elle absorbe l'ancienne 3.5 (TRA-885). Plan : docs/plans/sortie-dropcliff.md#partie-2.
+**Action de Raphael** : exige son compte GoDaddy, son compte Hetzner, les droits d'administration GitHub et un
+poste avec `ssh-agent`.
 
 ## Portée
 Fichiers à créer (PR de quelques lignes, ouverte par Raphael, tier/3 par le chemin) :
 - `deploy/target.next.env` — `ODYSSEY_SSH_TARGET=root@<IP>`, `ODYSSEY_PUBLIC_ORIGIN=https://track1.ciree.studio`,
   `ODYSSEY_WEB_ROOT=/var/www/odyssey/labs/odyssey`
-- `deploy/server/authorized_keys` — sa clé publique, commentaire = son nom
+- `deploy/server/authorized_keys` — sa clé publique (commentaire = son nom) et la nouvelle clé publique CI
+  (commentaire `odyssey-ci-deploy <date>`)
 Hors-scope explicite :
 - `deploy/target.env` (bascule 4.1).
+- Les workflows : aucun ne vise le nouveau serveur avant 4.1 ; d'ici là ils échouent à l'étape SSH contre
+  l'ancien, sans effet.
 
 ## Contrat
 1. GoDaddy : vérifier que la zone `ciree.studio` a la 2FA et le renouvellement automatique ; rien à acheter.
@@ -1256,10 +1269,14 @@ Hors-scope explicite :
    Noter l'IPv4 (et l'IPv6).
 3. GoDaddy → DNS de `ciree.studio` : enregistrement A `track1` (et AAAA) vers le serveur, TTL 600 s (le
    minimum GoDaddy). Attendre `dig +short track1.ciree.studio`.
-4. PR avec les deux fichiers ci-dessus ; merge.
-5. Depuis `main` à jour : `ssh root@<IP> cloud-init status` rend `done` ; puis
+4. Clé CI : `ssh-keygen -t ed25519 -N '' -C odyssey-ci-deploy -f <chemin hors dépôt>` (sans phrase de passe :
+   clé de CI). La moitié publique va dans `deploy/server/authorized_keys`.
+5. PR avec les deux fichiers ci-dessus ; merge.
+6. Depuis `main` à jour : `ssh root@<IP> cloud-init status` rend `done` ; puis
    `ODYSSEY_TARGET_FILE=deploy/target.next.env TLS_EMAIL=<email> bash deploy/provision-server.sh --tls-staging`,
-   puis la même commande sans `--tls-staging`.
+   puis la même commande sans `--tls-staging` (elle applique aussi les deux clés).
+7. GitHub → Settings → Secrets and variables → Actions → nouveau secret `DEPLOY_SSH_KEY` ← la moitié privée.
+   Puis supprimer le fichier privé du poste, ou le ranger dans le gestionnaire de mots de passe.
 
 ## Critères d'acceptation
 - [ ] `curl -sS -o /dev/null -w '%{http_code}' https://track1.ciree.studio/` rend `302` ; `curl -sSI https://track1.ciree.studio/`
@@ -1269,7 +1286,11 @@ Hors-scope explicite :
 - [ ] `ssh root@<IP> 'ls -ld /opt/odyssey-music /var/www/odyssey/labs/odyssey /var/lib/track1-mobile'` montre
       les trois dossiers, le dernier en 0700.
 - [ ] Rejouer `provision-server.sh` ne change rien et sort en 0.
-- [ ] Le ticket Linear note : type de serveur, région, IP, date ; aucun secret.
+- [ ] `ssh root@<IP> 'ssh-keygen -lf /root/.ssh/authorized_keys'` liste exactement deux clés : celle de Raphael
+      et `odyssey-ci-deploy`.
+- [ ] `gh secret list` montre `DEPLOY_SSH_KEY` mis à jour ce jour-là ; aucune clé privée dans le dépôt ni dans
+      le ticket.
+- [ ] Le ticket Linear note : type de serveur, région, IP, date, empreinte de la clé CI ; aucun secret.
 
 ## Tests attendus
 - aucun en CI ; preuves ci-dessus collées dans le ticket (sorties des commandes).
