@@ -25,13 +25,21 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, linux]
+    # 2026-11-30 (TRA-870): frozen until the switch to the new server (plan 4.5, risk R10). This workflow was
+    # never disabled in the Actions tab (the API said `active`; the dispatch of 2026-11-30 11:21 failed for
+    # want of a runner): the freeze only held because the former runners' label was unreachable. On a hosted
+    # runner the freeze has to live here: the job is skipped, on push and on dispatch, unless the repository
+    # variable DEPLOY_ENABLED is "true". No variable means no deploy, the safe default. enable-workflows.yml
+    # skips this file as well. Create the variable (Settings > Secrets and variables > Actions) to reopen it.
+    if: vars.DEPLOY_ENABLED == 'true'
+    # 2026-11-30 (TRA-870): hosted runner. The former Linux runners have been off since 2026-10-24 and will not
+    # come back (public repository).
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-870, 2026-11-30), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
@@ -48,11 +56,11 @@ jobs:
       - run: npm run test
 
       - name: Set up SSH
-        # 2026-09-17 (TRA-243): never write the deploy key to disk. On the self-hosted runner,
-        # ~/.ssh is Raphael's personal directory (the previous step overwrote ~/.ssh/id_ed25519),
-        # and OpenSSH resolves ~/.ssh from the password database, not from $HOME. The key lives in
-        # a job-scoped ssh-agent; known_hosts lives in $RUNNER_TEMP, enforced by an `ssh` wrapper
-        # put first on PATH (deploy scripts call `ssh` and `rsync`, which calls `ssh`).
+        # 2026-09-17 (TRA-243): never write the deploy key to disk. On the former runners ~/.ssh was a
+        # personal directory (the previous step overwrote ~/.ssh/id_ed25519), and OpenSSH resolves ~/.ssh
+        # from the password database, not from $HOME. The key lives in a job-scoped ssh-agent; known_hosts
+        # lives in $RUNNER_TEMP, enforced by an `ssh` wrapper put first on PATH (deploy scripts call `ssh`
+        # and `rsync`, which calls `ssh`). Kept on the hosted VM (TRA-870, 2026-11-30): still the safe default.
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
@@ -90,7 +98,8 @@ jobs:
           echo "data.json OK"
 
       - name: Stop SSH agent
-        # The runner host is persistent: do not leave the job's agent (and the key it holds) behind.
+        # Do not leave the job's agent (and the key it holds) behind: written for the former persistent runners, a
+        # safe default on any runner (TRA-870, 2026-11-30).
         if: always()
         run: |
           if [ -n "${SSH_AGENT_PID:-}" ]; then ssh-agent -k > /dev/null || true; fi
