@@ -336,7 +336,7 @@ l'ancienne prod, lus par son API publique, sans aucun accès SSH et sans le nouv
 nouveau serveur sert l'API et la page sur `track1.ciree.studio` avec ces nœuds, des secrets reconstruits et un
 état mobile vide. L'ancien continue de servir les builds existants, sans nous.
 
-- [ ] TRA-? 3.1 [P] Écrire `scripts/pull-public-nodes.ts` : rapatrier les nœuds de prod par l'API publique — tier/2, 3 pts (aucune dépendance : `deploy/target.env` est sur `main`)
+- [ ] TRA-906 3.1 [P] Écrire `scripts/pull-public-nodes.ts` : rapatrier les nœuds de prod par l'API publique — tier/2, 3 pts (aucune dépendance : `deploy/target.env` est sur `main`)
 - [ ] TRA-816 3.2 (existant, In Progress, réécrit en tâche données) Ramener dans le dépôt les nœuds créés en prod, par l'API publique — tier/2, 1 pt (après 3.1) ; TRA-817 en dépend et reste hors de ce plan
 - [ ] TRA-886 3.3 Action de Raphael : amorcer les secrets et premier déploiement sur le nouveau serveur — 2 h (après 2.4, 2.6, 3.2, 1.7, 1.8)
 
@@ -364,7 +364,7 @@ dans le dépôt et sur le nouveau serveur, le dépôt ne nomme plus l'ancien ser
 de redirection 308 ni de fenêtre de recouvrement : l'app n'est que sur TestFlight et les testeurs installent la
 nouvelle build (4.3, 6.3) ; l'ami coupe et nettoie à son rythme, et rien de notre côté n'en dépend.
 
-- [ ] TRA-? 5.1 Dernier passage du rapatriement public, puis union vers le nouveau serveur — tier/2, 1 pt (après 3.2, 4.1, 4.3)
+- [ ] TRA-907 5.1 Dernier passage du rapatriement public, puis union vers le nouveau serveur — tier/2, 1 pt (après 3.2, 4.1, 4.3)
 - [ ] TRA-892 5.2 Action facultative de Raphael : prévenir l'ami que Track1 quitte son serveur — 30 min (après 5.1)
 - [ ] TRA-895 5.3 Action facultative de Raphael : laisser l'ami couper et nettoyer à son rythme — 15 min (après 5.2 ; ne bloque rien)
 - [ ] TRA-896 5.4 Écrire l'ADR de sortie et verrouiller l'absence de l'ancien serveur dans le dépôt — tier/2, 1 pt (après 5.1)
@@ -1304,7 +1304,7 @@ tier/3 — action sur une infrastructure de prod ; la PR touche `deploy/`.
 - Si la console Hetzner ne propose pas Ubuntu 24.04, prendre la LTS la plus proche et le noter dans le ticket.
 ```
 
-### TRA-? (3.1) — Écrire `scripts/pull-public-nodes.ts` : rapatrier les nœuds de prod par l'API publique
+### TRA-906 (3.1) — Écrire `scripts/pull-public-nodes.ts` : rapatrier les nœuds de prod par l'API publique
 
 ```markdown
 ## Contexte
@@ -1686,7 +1686,7 @@ tier/3 — déploiement de prod.
 - Ne rien merger d'autre sur `main` pendant le premier run.
 ```
 
-### TRA-? (5.1) — Dernier passage du rapatriement public, puis union vers le nouveau serveur
+### TRA-907 (5.1) — Dernier passage du rapatriement public, puis union vers le nouveau serveur
 
 ```markdown
 ## Contexte
