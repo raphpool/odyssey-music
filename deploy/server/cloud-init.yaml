@@ -1,0 +1,50 @@
+#cloud-config
+# OS layer of the Odyssey web server (Ubuntu 24.04 LTS): packages, Node, firewall, swap, SSH by key only.
+# Paste this file into "Cloud config" when creating the Hetzner server, with the admin SSH key selected: Hetzner
+# puts that key in /root/.ssh/authorized_keys, so no `users:` block here. nginx configuration, certificates, state
+# directories and the CI key are set up afterwards by provision-server.sh, not here.
+# Shape follows deploy/ci-runner/cloud-init.yaml.
+
+package_update: true
+package_upgrade: true
+packages:
+  - nginx
+  - certbot
+  - rsync
+  - git
+  - curl
+  - jq
+  - ufw
+  - unattended-upgrades
+  - gettext-base
+  - ca-certificates
+  - nodejs
+
+ssh_pwauth: false
+timezone: Etc/UTC
+
+# nodejs comes from NodeSource, on the Node major that .github/workflows/ci.yml runs (test/server-cloud-init.test.ts
+# keeps the two in step). The key is fetched into a keyring file by write_files (runs before the apt module) and
+# trusted for this repository only through signed-by: no piped installer script.
+write_files:
+  - path: /etc/apt/keyrings/nodesource.asc
+    permissions: "0644"
+    source:
+      uri: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+
+apt:
+  sources:
+    nodesource:
+      source: "deb [signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_20.x nodistro main"
+
+runcmd:
+  # Only SSH and web traffic come in; everything may go out.
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 22/tcp
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw --force enable
+  # 2 GiB of swap as headroom on a small host.
+  - fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  - systemctl enable --now nginx
