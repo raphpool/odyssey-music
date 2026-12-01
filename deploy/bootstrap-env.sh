@@ -14,8 +14,9 @@ set -euo pipefail
 # FIRECRAWL_API_KEY) and writes /etc/odyssey-music.env on $SERVER with
 # 0600 perms. Restarts odyssey-server after to pick up new values.
 
-SERVER="${SERVER:-root@46.101.167.241}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$REPO_ROOT/deploy/target.sh"
+load_deploy_target # TRA-868: SERVER comes from deploy/target.env, the caller's SERVER wins
 
 if [[ ! -f "$REPO_ROOT/.env" ]]; then
   echo "ERROR: missing $REPO_ROOT/.env (need GEMINI_API_KEY / TAVILY_API_KEY / FIRECRAWL_API_KEY)" >&2

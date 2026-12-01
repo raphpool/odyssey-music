@@ -74,7 +74,6 @@ set -euo pipefail
 # Real workflow_dispatch wiring (when this runs, and from what trigger) is out of scope here --
 # that's B6c, a separate ticket.
 
-SERVER="${SERVER:-root@46.101.167.241}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_CACHE_DIR="${REPO_CACHE_DIR:-$REPO_ROOT/cache}"
 # 2026-09-19 (TRA-276/B6c-2, CI review): the repo's own committed table -- what a plain
@@ -97,8 +96,6 @@ SERVER_BACKUP_DIR="${SERVER_BACKUP_DIR:-/opt/odyssey-music-backups}"
 # Not a real convention anywhere else in the repo yet -- a future crawl-on-the-server automation
 # (out of scope here) is expected to create/remove this marker around its own run.
 SERVER_CRAWL_LOCK="${SERVER_CRAWL_LOCK:-/opt/odyssey-music/.crawl-lock}"
-SERVER_HEALTH_URL="${SERVER_HEALTH_URL:-https://dropcliffs.com/api/odyssey/health}"
-SERVER_VERSION_URL="${SERVER_VERSION_URL:-https://dropcliffs.com/api/odyssey/version}"
 # How many archives to keep in SERVER_BACKUP_DIR (TRA-269 runs this on a recurring schedule, so
 # the directory needs a retention policy or it grows unbounded -- PR #221 review).
 # 2026-09-18 (independent review of this PR): unvalidated, a non-numeric value fed straight into
@@ -226,6 +223,15 @@ if [[ $APPLY -eq 1 ]]; then
 		exit 1
 	fi
 fi
+
+# 2026-11-30 (TRA-868): the deploy target is loaded here, after the guard and still before any ssh/rsync/curl,
+# because test/genre-cache-sync.test.ts runs the guard against a fixture repo holding only a copy of this
+# script: loading first made it die on a missing deploy/target.sh instead of on "expected main" / "dirty".
+# SERVER and PUBLIC_ORIGIN come from deploy/target.env; the caller's SERVER and SERVER_*_URL win.
+source "$REPO_ROOT/deploy/target.sh"
+load_deploy_target
+SERVER_HEALTH_URL="${SERVER_HEALTH_URL:-$PUBLIC_ORIGIN/api/odyssey/health}"
+SERVER_VERSION_URL="${SERVER_VERSION_URL:-$PUBLIC_ORIGIN/api/odyssey/version}"
 
 WORKDIR="$(mktemp -d)"
 SNAPSHOT_DIR="$WORKDIR/server-cache-snapshot"

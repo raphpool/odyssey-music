@@ -26,10 +26,14 @@ Phase demandée : `$phase` — cible : `$target`
 | `$phase` | Référence à lire | Agent | Modèle |
 |---|---|---|---|
 | `plan` | `references/01-plan.md` | `planner` | Fable 5.1 (`claude-fable-5-1`) / xhigh |
+| `plan` (relance pour intégrer des décisions) | `references/01-plan.md` | `planner` | Fable 5.1 / **high**, `Edit` ciblés |
 | `implement` | `references/02-implement.md` | `implementer` | sonnet / high |
 | `review` | `references/03-review.md` | `reviewer` | Opus 5.5 (`claude-opus-5-5`) / xhigh |
 | `ship` | `references/04-ship.md` | `ticket-writer` | haiku |
 | vide | — | demande la phase, ne devine pas | — |
+
+Une relance du planner sur un plan déjà écrit passe `effort: high` à l'outil
+`Agent` : le premier jet seul mérite xhigh.
 
 ## Procédure
 
@@ -43,6 +47,12 @@ Phase demandée : `$phase` — cible : `$target`
 4. **Délègue** à l'agent indiqué via l'outil `Agent`, en lui passant :
    - la cible (`$target`),
    - le contenu de la référence de phase,
+   - cette consigne, dans **chaque** brief : « N'appelle ni
+     `mcp__ccd_turn__update_plan` ni `mcp__ccd_turn__wrap_up` : ils sont
+     réservés à la conversation principale et le hook `PreToolUse` les refuse. »,
+   - pour `plan` : le chemin d'**un seul** plan modèle court (< 50 Ko) de
+     `docs/plans/` si un format doit être imité, jamais plus ; et `effort: high`
+     quand tu relances le planner pour intégrer des décisions,
    - rien d'autre. Pas d'historique de conversation, pas de fichiers déjà lus.
 5. **Rapporte** en 5 lignes maximum : ce qui a été fait, l'URL Linear, l'URL
    de la PR, l'état des gates, la prochaine action attendue de Raphael.

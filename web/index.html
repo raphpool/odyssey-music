@@ -86,22 +86,6 @@
   </div>
 </div>
 
-<!-- Persistent audio player. Mounted ONCE at page load, lives outside the view
-     content so navigation (which only rewrites #content) never resets the <audio>
-     element's playback state. -->
-<div id="player">
-  <div class="player-row">
-    <button class="player-btn" id="player-toggle" aria-label="play/pause">▶</button>
-    <div class="player-info">
-      <div class="pt" id="player-title">—</div>
-      <div class="pa" id="player-artist"></div>
-    </div>
-    <div class="player-bar" id="player-bar"><div class="fill" id="player-fill"></div></div>
-    <button class="player-close" id="player-close" aria-label="close player">×</button>
-  </div>
-  <audio id="player-audio" preload="none"></audio>
-</div>
-
 <script>
 const TYPE_ORDER = ["genre", "label", "artist", "project", "track"];
 const TEASER_FIELD = {
@@ -1936,9 +1920,6 @@ function renderRecoCard(node) {
   const why = reasons.length
     ? `parce que tu explores ${reasons.map((r) => escapeHtml(r.name)).join(" · ")}`
     : "sélectionné dans ton univers";
-  const playBtnHtml = node.type === "track"
-    ? `<button class="reco-play" id="reco-play">▶ play</button>`
-    : "";
   return `
     <div class="reco stripe-${node.type}" data-reco-id="${escapeHtml(node.id)}">
       <div class="reco-kicker">La reco du jour</div>
@@ -1952,7 +1933,6 @@ function renderRecoCard(node) {
         ${streamingLinksHtml(node)}
         <div class="reco-actions">
           <button class="reco-cta" id="reco-open">Découvrir</button>
-          ${playBtnHtml}
           <button class="reco-another" id="reco-another">↻ une autre</button>
         </div>
       </div>
@@ -1965,8 +1945,6 @@ function wireRecoCard(node) {
     pickDailyReco({ reroll: true });
     showHome({ fromHistory: true });
   });
-  const playBtn = contentEl.querySelector("#reco-play");
-  if (playBtn) playBtn.addEventListener("click", () => Player.playTrack(node));
   upgradeStreamingLinks(node);
   // Same JIT image fill-in as the focused node hero.
   if (!resolveHeroImage(node) && JIT_ENABLED) {
@@ -2081,11 +2059,6 @@ function show(id, { fromHistory = false, replaceHistory = false } = {}) {
     ? `<div class="jit-banner">⚡ JIT active · this node has <b style="color:var(--fg);">${danglingCount}</b> unmaterialized connections. Click any "↻" chip below to load on-demand, or <button id="precache-all">pre-cache all edges</button></div>`
     : "";
 
-  // Tracks keep the in-app play button (YouTube-backed preview). Artists,
-  // albums and tracks additionally get the streaming-service buttons.
-  const playBtnHtml = node.type === "track"
-    ? `<button class="play-btn" id="track-play-btn" data-track-id="${escapeHtml(id)}">▶ play</button>`
-    : "";
   const streamHtml = streamingLinksHtml(node);
 
   const heroUrl = resolveHeroImage(node);
@@ -2118,7 +2091,6 @@ function show(id, { fromHistory = false, replaceHistory = false } = {}) {
           <div class="teaser">${escapeHtml(teaser)}</div>
         </div>
         ${factParts ? `<div class="facts">${factParts}</div>` : ""}
-        ${playBtnHtml}
         ${streamHtml}
         ${banner}
         ${highlightsHtml}
@@ -2164,14 +2136,6 @@ function show(id, { fromHistory = false, replaceHistory = false } = {}) {
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
   });
-  const playBtn = contentEl.querySelector("#track-play-btn");
-  if (playBtn) {
-    // If this track is the currently-loaded one, reflect that on the button.
-    if (Player.currentTrackId === playBtn.dataset.trackId) {
-      playBtn.textContent = Player.isPlaying() ? "❚❚ pause" : "▶ resume";
-    }
-    playBtn.addEventListener("click", () => Player.playTrack(node));
-  }
   // Swap the prefilled search urls for exact entity urls when the server has them.
   upgradeStreamingLinks(node);
   contentEl.querySelectorAll(".chip.dangling[data-jit-type], .project-card.dangling[data-jit-type]").forEach((el) => {
@@ -2702,111 +2666,6 @@ function citationHtml(c, i) {
 function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
-
-// Sticky audio player. State + behavior live on this singleton, declared after
-// DOM mount; the player <div> itself is in markup so it survives every #content
-// re-render. `playTrack(node)` is idempotent: clicking play on the already-loaded
-// track toggles pause/resume instead of re-resolving.
-const Player = (() => {
-  const root = document.getElementById("player");
-  const audio = document.getElementById("player-audio");
-  const toggleBtn = document.getElementById("player-toggle");
-  const titleEl = document.getElementById("player-title");
-  const artistEl = document.getElementById("player-artist");
-  const bar = document.getElementById("player-bar");
-  const fill = document.getElementById("player-fill");
-  const closeBtn = document.getElementById("player-close");
-  let currentTrackId = null;
-  let resolving = false;
-
-  function open() { root.classList.add("open"); document.body.classList.add("player-open"); }
-  function close() {
-    audio.pause(); audio.removeAttribute("src"); audio.load();
-    root.classList.remove("open"); document.body.classList.remove("player-open");
-    currentTrackId = null;
-    refreshTrackBtn();
-  }
-  function isPlaying() { return !audio.paused && !audio.ended && audio.currentTime > 0; }
-
-  function refreshTrackBtn() {
-    const btn = document.getElementById("track-play-btn");
-    if (!btn) return;
-    if (btn.dataset.trackId === currentTrackId) {
-      btn.textContent = isPlaying() ? "❚❚ pause" : "▶ resume";
-      btn.disabled = false;
-    } else {
-      btn.textContent = "▶ play";
-      btn.disabled = false;
-    }
-  }
-
-  function setArtistLine(baseArtist) {
-    artistEl.textContent = baseArtist || "";
-  }
-
-  async function playTrack(node) {
-    if (!node || node.type !== "track") return;
-    // Same track: toggle pause/resume, no re-resolve.
-    if (currentTrackId === node.id) {
-      if (audio.paused) audio.play().catch(() => {});
-      else audio.pause();
-      refreshTrackBtn();
-      return;
-    }
-    if (resolving) return;
-    resolving = true;
-    const trackBtn = document.getElementById("track-play-btn");
-    if (trackBtn) { trackBtn.disabled = true; trackBtn.textContent = "resolving…"; }
-    toggleBtn.disabled = true;
-    titleEl.textContent = node.name;
-    const artistEdge = (node.edges && (node.edges.artists || []))[0];
-    setArtistLine(artistEdge ? artistEdge.name : "");
-    open();
-    try {
-      const r = await fetch(`${API_BASE}/resolve/${encodeURIComponent(node.id)}`);
-      if (!r.ok) throw new Error(`resolve http ${r.status}`);
-      const data = await r.json();
-      currentTrackId = node.id;
-      audio.src = `${API_BASE}/stream/${encodeURIComponent(data.videoId)}`;
-      await audio.play();
-    } catch (e) {
-      titleEl.textContent = node.name + " — playback unavailable";
-      setArtistLine(String(e.message || e));
-    } finally {
-      resolving = false;
-      toggleBtn.disabled = false;
-      refreshTrackBtn();
-    }
-  }
-
-  toggleBtn.addEventListener("click", () => {
-    if (audio.paused) audio.play().catch(() => {});
-    else audio.pause();
-  });
-  closeBtn.addEventListener("click", close);
-  audio.addEventListener("play", () => { toggleBtn.textContent = "❚❚"; refreshTrackBtn(); });
-  audio.addEventListener("pause", () => { toggleBtn.textContent = "▶"; refreshTrackBtn(); });
-  audio.addEventListener("ended", () => {
-    toggleBtn.textContent = "▶";
-    refreshTrackBtn();
-  });
-  audio.addEventListener("timeupdate", () => {
-    if (!audio.duration) return;
-    fill.style.width = `${(audio.currentTime / audio.duration) * 100}%`;
-  });
-  bar.addEventListener("click", (e) => {
-    if (!audio.duration) return;
-    const rect = bar.getBoundingClientRect();
-    const pct = (e.clientX - rect.left) / rect.width;
-    audio.currentTime = Math.max(0, Math.min(audio.duration, pct * audio.duration));
-  });
-
-  return {
-    playTrack,
-    isPlaying,
-    get currentTrackId() { return currentTrackId; },
-  };
-})();
 </script>
 </body>
 </html>

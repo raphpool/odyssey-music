@@ -191,13 +191,14 @@ variable** pour chacune.
 | Variable | Contenu |
 | --- | --- |
 | `TRACK1_TEAM_ID` | Le Team ID de 1.1 (10 caractères, majuscules et chiffres) |
-| `TRACK1_API_BASE_URL` | L'URL de base de l'API, en `https://`, **terminée par `/mobile/v1`** |
+| `TRACK1_API_BASE_URL` | `<ODYSSEY_PUBLIC_ORIGIN>/api/odyssey/mobile/v1`, en `https://`, **terminée par `/mobile/v1`** |
 | `TRACK1_APPSTORE_PROFILE_NAME` | Le nom exact du profil relevé en 1.4 (étape 8) |
 
-`TRACK1_API_BASE_URL` a la forme `https://<hôte-de-l-api>/mobile/v1` : sans port, sans
-identifiants, sans paramètre de requête, sans domaine en `.example`. L'application refuse au
-lancement tout autre chemin, après avoir été archivée et signée : le script d'envoi la refuse
-donc avant.
+`TRACK1_API_BASE_URL` vaut `<ODYSSEY_PUBLIC_ORIGIN>/api/odyssey/mobile/v1`, où `<ODYSSEY_PUBLIC_ORIGIN>`
+est l'origine publique HTTPS lue dans `deploy/target.env` (variable `ODYSSEY_PUBLIC_ORIGIN`) : remplacer
+ce marqueur entre chevrons par sa valeur avant d'enregistrer la variable. L'URL est sans port, sans
+identifiants, sans paramètre de requête, sans domaine en `.example`. L'application refuse au lancement tout autre chemin, après avoir été
+archivée et signée : le script d'envoi la refuse donc avant.
 
 ### 3.4 Encoder les fichiers en base64
 

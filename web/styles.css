@@ -596,19 +596,6 @@ body {
   .highlight-landmark_project .project-card { width: 120px; }
 }
 
-/* Track play button (in-app preview). Tracks only — every other node type
-   sends the listener to Spotify / Apple Music instead. */
-.play-btn {
-  display: inline-flex; align-items: center; gap: 0.45rem;
-  margin-top: 0.7rem; padding: 0.4rem 0.85rem;
-  background: var(--track); color: #0a0a0a;
-  border: 0; border-radius: 999px;
-  font-family: 'Inter', sans-serif; font-size: 0.78rem; font-weight: 500;
-  letter-spacing: 0.02em; cursor: pointer;
-}
-.play-btn:hover { filter: brightness(1.08); }
-.play-btn:disabled { opacity: 0.55; cursor: progress; }
-
 /* ── Streaming service buttons ──────────────────────────────────────────
    Outlined pills with the service's brand colour carried by the leading dot
    only — full brand fills would fight the type-stripe colour system. */
@@ -632,57 +619,6 @@ body {
 .stream-btn[data-exact="0"]::after {
   content: "↗"; font-family: 'JetBrains Mono', monospace;
   font-size: 0.7rem; color: var(--muted);
-}
-
-/* Sticky bottom player. Mounted once at boot — survives all nav. */
-#player {
-  position: fixed; left: 0; right: 0; bottom: 0;
-  background: rgba(14, 14, 13, 0.94);
-  backdrop-filter: blur(10px);
-  border-top: 1px solid var(--card-border);
-  color: var(--fg);
-  z-index: 50;
-  transform: translateY(110%);
-  transition: transform 0.25s ease;
-}
-#player.open { transform: translateY(0); }
-.player-row {
-  max-width: 760px; margin: 0 auto;
-  display: flex; align-items: center; gap: 0.9rem;
-  padding: 0.6rem 1rem;
-}
-.player-info {
-  flex: 1; min-width: 0;
-  font-size: 0.82rem; line-height: 1.3;
-}
-.player-info .pt { color: var(--fg); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.player-info .pa { color: var(--muted); font-family: 'JetBrains Mono', monospace; font-size: 0.65rem; }
-.player-btn {
-  background: var(--fg); color: #0a0a0a;
-  border: 0; border-radius: 999px;
-  width: 36px; height: 36px;
-  display: inline-flex; align-items: center; justify-content: center;
-  cursor: pointer; flex-shrink: 0;
-  font-size: 0.95rem;
-}
-.player-btn:disabled { opacity: 0.5; cursor: progress; }
-.player-close {
-  background: transparent; color: var(--muted);
-  border: 0; cursor: pointer;
-  font-family: 'JetBrains Mono', monospace; font-size: 0.85rem;
-  padding: 0.2rem 0.4rem;
-}
-.player-close:hover { color: var(--fg); }
-.player-bar {
-  flex: 2; height: 4px; background: var(--card-border); border-radius: 2px;
-  position: relative; cursor: pointer;
-}
-.player-bar .fill { position: absolute; top: 0; left: 0; bottom: 0; background: var(--track); border-radius: 2px; width: 0; }
-body.player-open .wrap { padding-bottom: 6rem; }
-@media (max-width: 600px) {
-  .player-row { padding: 0.55rem 0.7rem; gap: 0.55rem; }
-  .player-bar { display: none; }
-  .player-info { font-size: 0.78rem; }
 }
 
 /* ─── Profile chip (header) ─────────────────────────────────────────────── */
@@ -927,16 +863,14 @@ body.onb-open { overflow: hidden; }
   margin-top: 0.7rem;
 }
 .reco-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 1rem; }
-.reco-cta, .reco-play {
+.reco-cta {
   border: 0; border-radius: 999px;
   padding: 0.45rem 1rem;
   font-family: 'Inter', sans-serif; font-size: 0.8rem; font-weight: 500;
   cursor: pointer;
 }
 .reco-cta { background: var(--fg); color: #0a0a0a; }
-/* Only track recos carry an in-app play button, so it always wears the track colour. */
-.reco-play { background: var(--track); color: #0a0a0a; }
-.reco-cta:hover, .reco-play:hover { filter: brightness(1.08); }
+.reco-cta:hover { filter: brightness(1.08); }
 .reco-another {
   margin-left: auto;
   background: transparent; color: var(--muted);

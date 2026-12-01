@@ -26,7 +26,9 @@ done
 # This mode is deliberately separate from the crawler recipe below: deployment verification must
 # never materialize a broad seed just to prove that the public mobile facade is reachable.
 if [[ "$MOBILE_SMOKE" -eq 1 ]]; then
-  MOBILE_API_URL="${MOBILE_API_URL:-https://dropcliffs.com/api/odyssey/mobile/v1}"
+  source "$REPO_ROOT/deploy/target.sh"
+  load_deploy_target # TRA-868: only this mode needs the public origin; the crawler recipe below stays offline
+  MOBILE_API_URL="${MOBILE_API_URL:-$PUBLIC_ORIGIN/api/odyssey/mobile/v1}"
   : "${MOBILE_SMOKE_IDENTITY:?MOBILE_SMOKE_IDENTITY must name an existing genre node}"
   : "${MOBILE_EXPECTED_SHA:?MOBILE_EXPECTED_SHA must be the exact deployed Git SHA}"
   MOBILE_SMOKE_INTERRUPTED_GENERATION_ID="${MOBILE_SMOKE_INTERRUPTED_GENERATION_ID:-}"
