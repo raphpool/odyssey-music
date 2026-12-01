@@ -110,7 +110,6 @@ beforeAll(async () => {
 			PORT: String(port),
 			ODYSSEY_CACHE_DIR: cacheDir,
 			MOBILE_STATE_DIR: join(directory, "mobile-state"),
-			STREAM_CACHE_DIR: join(directory, "stream-cache"),
 			GEMINI_API_KEY: "test-gemini-key",
 			TAVILY_API_KEY: "test-tavily-key",
 			FIRECRAWL_API_KEY: "test-firecrawl-key",
@@ -160,7 +159,7 @@ const TRAVERSALS = [
 ];
 
 describe("slug path traversal on the HTTP routes (TRA-502)", () => {
-	for (const route of ["node", "image", "links", "resolve"]) {
+	for (const route of ["node", "image", "links"]) {
 		it.each(TRAVERSALS)(
 			`GET /${route}/%s answers 400 and serves nothing from outside nodes/<type>/`,
 			async (slug) => {
@@ -184,7 +183,7 @@ describe("slug path traversal on the HTTP routes (TRA-502)", () => {
 	});
 
 	it("a malformed percent-escape is a 400, not a 500", async () => {
-		for (const route of ["node", "image", "resolve"]) {
+		for (const route of ["node", "image"]) {
 			expect((await get(`/${route}/artist:%E0%A4%A`)).status).toBe(400);
 		}
 	});

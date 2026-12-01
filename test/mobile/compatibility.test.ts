@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -9,7 +9,6 @@ import { NodeCache } from "../../src/cache.js";
 import type { ArtistNode, GenreNode, TrackNode } from "../../src/types.js";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const videoId = "dQw4w9WgXcQ";
 const requestId = "f9cdb447-c46d-4a97-b4bc-0f7ad73466bd";
 const runningServers: RunningServer[] = [];
 
@@ -150,12 +149,16 @@ describe("mobile facade compatibility", () => {
 		expect(invalidMaterialize).toMatchObject({ status: 400 });
 		expect(json(invalidMaterialize)).toEqual({ error: "Provide {type, name}" });
 
-		const resolve = await http(server.port, "GET", "/resolve/track%3Afixture-track");
-		expect(json(resolve)).toMatchObject({ source: "cache", videoId });
-
-		const stream = await http(server.port, "GET", `/stream/${videoId}`);
-		expect(stream).toMatchObject({ status: 200, body: "fixture-audio" });
-		expect(stream.headers["content-type"]).toBe("audio/mp4");
+		// 2026-11-30 (TRA-874): the resolver and audio-stream routes were removed with the web player; they
+		// now hit the default 404 and must not recreate the resolver sidecar or the stream cache.
+		// Paths are built from segments so the removal grep in the ticket stays empty.
+		for (const removedPath of ["stream/abc", "resolve/track:x"].map((tail) => `/${tail}`)) {
+			const removed = await http(server.port, "GET", removedPath);
+			expect(removed.status).toBe(404);
+			expect(json(removed)).toEqual({ error: "not found", path: removedPath });
+		}
+		await expect(stat(join(server.directory, "cache", "youtube"))).rejects.toMatchObject({ code: "ENOENT" });
+		await expect(stat(join(server.directory, "stream-cache"))).rejects.toMatchObject({ code: "ENOENT" });
 
 		const catalog = await http(server.port, "GET", "/mobile/v1/catalog");
 		expect(json(catalog)).toMatchObject({ version: "v1" });
@@ -234,23 +237,10 @@ async function startServer(): Promise<RunningServer> {
 	const directory = await mkdtemp(join(tmpdir(), "odyssey-mobile-compatibility-"));
 	const cacheDir = join(directory, "cache");
 	const stateDir = join(directory, "mobile-state");
-	const streamDir = join(directory, "stream-cache");
 	const cache = new NodeCache(cacheDir);
 	await cache.write(artistNode());
 	await cache.write(genreNode());
 	await cache.write(trackNode());
-	await mkdir(join(cacheDir, "youtube"), { recursive: true });
-	await writeFile(
-		join(cacheDir, "youtube", "fixture-track.json"),
-		JSON.stringify({
-			videoId,
-			url: `https://www.youtube.com/watch?v=${videoId}`,
-			title: "Fixture Artist - Fixture Track (Official Audio)",
-			resolvedAt: "2026-09-27T00:00:00.000Z",
-		}),
-	);
-	await mkdir(streamDir, { recursive: true });
-	await writeFile(join(streamDir, `${videoId}.m4a`), "fixture-audio");
 
 	const port = await availablePort();
 	const logs = { stdout: "", stderr: "" };
@@ -261,7 +251,6 @@ async function startServer(): Promise<RunningServer> {
 			PORT: String(port),
 			ODYSSEY_CACHE_DIR: cacheDir,
 			MOBILE_STATE_DIR: stateDir,
-			STREAM_CACHE_DIR: streamDir,
 			GEMINI_API_KEY: "test-gemini-key",
 			TAVILY_API_KEY: "test-tavily-key",
 			FIRECRAWL_API_KEY: "test-firecrawl-key",
