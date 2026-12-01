@@ -1,0 +1,16 @@
+# Bootstrap site: plain HTTP, only there so certbot can obtain the first certificate.
+# The full site (odyssey.conf.tmpl) references that certificate and cannot load before it exists.
+# Rendered with: envsubst '${ODYSSEY_DOMAIN} ${ODYSSEY_WEB_ROOT} ${ODYSSEY_API_PORT}'
+# so that nginx variables are left untouched.
+server {
+	listen 80;
+	server_name ${ODYSSEY_DOMAIN};
+
+	location ^~ /.well-known/acme-challenge/ {
+		root /var/www/letsencrypt;
+	}
+
+	location / {
+		return 404;
+	}
+}

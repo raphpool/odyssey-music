@@ -1,0 +1,51 @@
+# Full site, installed once the certificate exists (see odyssey-bootstrap.conf.tmpl).
+# Rendered with: envsubst '${ODYSSEY_DOMAIN} ${ODYSSEY_WEB_ROOT} ${ODYSSEY_API_PORT}'
+# so that $host, $request_uri and the other nginx variables are left to nginx.
+# Cache headers, compression, HTTP/3 and rate limiting are deliberately absent: nginx defaults only.
+server {
+	listen 80;
+	server_name ${ODYSSEY_DOMAIN};
+
+	# Kept on port 80 so certificate renewals keep working through the webroot.
+	location ^~ /.well-known/acme-challenge/ {
+		root /var/www/letsencrypt;
+	}
+
+	location / {
+		return 301 https://$host$request_uri;
+	}
+}
+
+server {
+	listen 443 ssl http2;
+	server_name ${ODYSSEY_DOMAIN};
+
+	ssl_certificate /etc/letsencrypt/live/${ODYSSEY_DOMAIN}/fullchain.pem;
+	ssl_certificate_key /etc/letsencrypt/live/${ODYSSEY_DOMAIN}/privkey.pem;
+	ssl_protocols TLSv1.2 TLSv1.3;
+	server_tokens off;
+
+	location = / {
+		return 302 /labs/odyssey/;
+	}
+
+	# The page is a handful of static files, so `index` is enough. try_files is avoided on purpose:
+	# combined with alias it resolves against the wrong path.
+	location /labs/odyssey/ {
+		alias ${ODYSSEY_WEB_ROOT}/;
+		index index.html;
+	}
+
+	# The trailing slash on proxy_pass strips the /api/odyssey/ prefix before it reaches the API.
+	location /api/odyssey/ {
+		proxy_pass http://127.0.0.1:${ODYSSEY_API_PORT}/;
+		proxy_http_version 1.1;
+		proxy_set_header Host $host;
+		proxy_set_header X-Real-IP $remote_addr;
+		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		# POST /materialize waits for the model call, which outlasts the 60s default.
+		proxy_read_timeout 180s;
+		client_max_body_size 1m;
+	}
+}
