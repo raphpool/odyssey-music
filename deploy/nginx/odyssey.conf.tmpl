@@ -1,0 +1,74 @@
+# Full site, installed once the certificate exists (see odyssey-bootstrap.conf.tmpl).
+# It owns the whole host: it is the only site of track1.ciree.studio, a host given to odyssey alone (server
+# move plan, decisions D-R1 and D2), and its `/` redirects to the page. It replaces the vhost of the old server
+# and is never installed beside another site naming the same host: nginx would keep only the first one loaded.
+# Rendered with: envsubst '${ODYSSEY_DOMAIN} ${ODYSSEY_WEB_ROOT}'
+# so that $host, $request_uri and the other nginx variables are left to nginx.
+# ODYSSEY_DOMAIN is ODYSSEY_PUBLIC_ORIGIN of deploy/target.env without "https://"; the bootstrap template
+# says why and who derives it.
+# Cache headers, compression, HTTP/3 and rate limiting are deliberately absent: nginx defaults only.
+server {
+	listen 80;
+	server_name ${ODYSSEY_DOMAIN};
+
+	# Kept on port 80 so certificate renewals keep working through the webroot.
+	location ^~ /.well-known/acme-challenge/ {
+		root /var/www/letsencrypt;
+	}
+
+	location / {
+		return 301 https://$host$request_uri;
+	}
+}
+
+server {
+	listen 443 ssl http2;
+	server_name ${ODYSSEY_DOMAIN};
+
+	ssl_certificate /etc/letsencrypt/live/${ODYSSEY_DOMAIN}/fullchain.pem;
+	ssl_certificate_key /etc/letsencrypt/live/${ODYSSEY_DOMAIN}/privkey.pem;
+	ssl_protocols TLSv1.2 TLSv1.3;
+	server_tokens off;
+
+	location = / {
+		return 302 /labs/odyssey/;
+	}
+
+	# Without a catch-all, any other path fell back to nginx's compiled default root and /index.html served the
+	# stock "Welcome to nginx!" page of the Ubuntu package (2026-12-02, review of PR #773).
+	location / {
+		return 404;
+	}
+
+	# The prefix location below needs the trailing slash, and nginx only adds it by itself for proxy_pass
+	# locations: without this, /labs/odyssey answered 404 (2026-12-02, review of PR #773). It is the
+	# contact URL src/config.ts sends to MusicBrainz in its User-Agent.
+	location = /labs/odyssey {
+		return 301 /labs/odyssey/;
+	}
+
+	# The page is a handful of static files, so `index` is enough. try_files is avoided on purpose:
+	# combined with alias it resolves against the wrong path.
+	location /labs/odyssey/ {
+		alias ${ODYSSEY_WEB_ROOT}/;
+		index index.html;
+	}
+
+	# The trailing slash on proxy_pass strips the /api/odyssey/ prefix before it reaches the API.
+	location /api/odyssey/ {
+		# 18792 is written here, not passed in (2026-12-02, review of PR #773): no file of the repo defined
+		# ODYSSEY_API_PORT, so envsubst rendered `proxy_pass http://127.0.0.1:/;` and nginx -t refused it.
+		# It is PORT in /etc/odyssey-music.env (written by deploy/bootstrap-env.sh, read by the unit of
+		# deploy/deploy-server.sh, whose health check calls the same port); test/nginx-template.test.ts
+		# pins the three together.
+		proxy_pass http://127.0.0.1:18792/;
+		proxy_http_version 1.1;
+		proxy_set_header Host $host;
+		proxy_set_header X-Real-IP $remote_addr;
+		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		# POST /materialize waits for the model call, which outlasts the 60s default.
+		proxy_read_timeout 180s;
+		client_max_body_size 1m;
+	}
+}
