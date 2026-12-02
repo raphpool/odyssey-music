@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import {
-	chmodSync,
 	existsSync,
 	mkdirSync,
 	readdirSync,
@@ -22,54 +21,43 @@ removeTmpDirsAfterEach();
 
 const REMOTE = "/etc/odyssey-music.env";
 const HOST = "deploy@203.0.113.7";
-const REQUIRED = ["GEMINI_API_KEY=fake-gemini-0001", "TAVILY_API_KEY=fake-tavily-0002"];
-const FIRECRAWL = "FIRECRAWL_API_KEY=fake-firecrawl-0003";
-const CONSTANTS = ["ODYSSEY_CACHE_DIR=/opt/odyssey-music/cache", "PORT=18792"];
-const OPTIONAL = [
-	...["MOBILE_PUSH_ENABLED", "MOBILE_APNS_PUSH_ENABLED", "APNS_KEY_ID", "APNS_TEAM_ID"],
-	...["APNS_PRIVATE_KEY_PATH", "APNS_TOPIC_PREVIEW", "APNS_TOPIC_PRODUCTION", "EXPO_ACCESS_TOKEN"],
-	...["ODYSSEY_ON_DEMAND_IMAGES", "ODYSSEY_PREVIEWS", "MB_USER_AGENT"],
+const KEYS = [
+	"GEMINI_API_KEY=fake-gemini-01",
+	"TAVILY_API_KEY=fake-tavily-02",
+	"FIRECRAWL_API_KEY=fake-fire-03",
 ];
-// Unordered, with keys the server must not receive (local PORT and cache dir, retired or unit-owned keys).
-const ENV = `# local settings
-${REQUIRED[0]}
-GOOGLE_API_KEY=fake-google-0004
-MB_USER_AGENT=odyssey-test/1.0 ( https://example.invalid/fake-agent )
-${REQUIRED[1]}
-PORT=9999
-APNS_TOPIC_PRODUCTION=fake.topic.production
-
-EXPO_ACCESS_TOKEN=
-${FIRECRAWL}
-STREAM_CACHE_DIR=/fake/stream-dir
-ODYSSEY_SCOPED_RELEASE_SLUGS=fake-flag-0005
-ODYSSEY_CACHE_DIR=./fake-local-cache
-APNS_KEY_ID=FAKEKEYID0006
-`;
+const CONSTANTS = ["ODYSSEY_CACHE_DIR=/opt/odyssey-music/cache", "PORT=18792"];
+const OPTIONAL = `MOBILE_PUSH_ENABLED MOBILE_APNS_PUSH_ENABLED APNS_KEY_ID APNS_TEAM_ID APNS_PRIVATE_KEY_PATH
+	APNS_TOPIC_PREVIEW APNS_TOPIC_PRODUCTION EXPO_ACCESS_TOKEN ODYSSEY_ON_DEMAND_IMAGES ODYSSEY_PREVIEWS MB_USER_AGENT`;
+const APNS = ["APNS_KEY_ID=FAKEKEYID06", "APNS_TOPIC_PRODUCTION=fake.topic.production"];
+const UA = "MB_USER_AGENT=odyssey-test/1.0 ( https://example.invalid/fake-agent )";
 const lines = (...l: string[]) => `${l.join("\n")}\n`;
-const EXPECTED = lines(
-	...REQUIRED,
-	FIRECRAWL,
-	...CONSTANTS,
-	"APNS_KEY_ID=FAKEKEYID0006",
-	"APNS_TOPIC_PRODUCTION=fake.topic.production",
-	"MB_USER_AGENT=odyssey-test/1.0 ( https://example.invalid/fake-agent )",
+// Unordered, with keys the server must not get: local PORT and cache dir, retired and unit-owned keys.
+const ENV = lines(
+	"# local settings",
+	...KEYS.slice(0, 2),
+	"GOOGLE_API_KEY=fake-google-04",
+	UA,
+	"PORT=9999",
+	APNS[1] as string,
+	"",
+	"EXPO_ACCESS_TOKEN=",
+	"STREAM_CACHE_DIR=/fake/stream-dir",
+	"ODYSSEY_SCOPED_RELEASE_SLUGS=fake-flag-05",
+	...KEYS.slice(2),
+	"ODYSSEY_CACHE_DIR=./fake-local-cache",
+	APNS[0] as string,
 );
+const EXPECTED = lines(...KEYS, ...CONSTANTS, ...APNS, UA);
 const WRITE = `umask 077; rm -f ${REMOTE}.tmp; cat > ${REMOTE}.tmp && mv -f ${REMOTE}.tmp ${REMOTE}`;
 
 interface Setup {
-	env?: string | null;
+	env?: string | null; // null: no .env at all
 	args?: string[];
-	/** Content of the remote file before the run; absent when undefined. */
-	remote?: string;
+	remote?: string; // content of the remote file before the run
 	active?: boolean;
 	sshExit?: number;
 	before?: (remoteDir: string) => void;
-}
-
-function fake(path: string, body: string): void {
-	writeFileSync(path, `#!/usr/bin/env bash\n${body}\n`);
-	chmodSync(path, 0o755);
 }
 
 function run(setup: Setup = {}) {
@@ -85,14 +73,16 @@ function run(setup: Setup = {}) {
 	const target = join(root, "target.env");
 	writeFileSync(
 		target,
-		lines(`ODYSSEY_SSH_TARGET=${HOST}`, "ODYSSEY_PUBLIC_ORIGIN=https://a.example", "ODYSSEY_WEB_ROOT=/srv/a"),
+		`ODYSSEY_SSH_TARGET=${HOST}\nODYSSEY_PUBLIC_ORIGIN=https://a.example\nODYSSEY_WEB_ROOT=/a\n`,
 	);
 	if (setup.env !== null) writeFileSync(join(root, ".env"), setup.env ?? ENV);
 	const remoteFile = join(remote, "odyssey-music.env");
 	if (setup.remote !== undefined) writeFileSync(remoteFile, setup.remote, { mode: 0o600 });
 	setup.before?.(remote);
-	fake(
-		join(bin, "ssh"),
+	const exe = (name: string, body: string) =>
+		writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+	exe(
+		"ssh",
 		`n=1; while [ -e "${calls}/$n.args" ]; do n=$((n + 1)); done
 printf '%s\\0' "$@" > "${calls}/$n.args"
 cat > "${calls}/$n.stdin"
@@ -100,8 +90,8 @@ ${setup.sshExit === undefined ? "" : `exit ${setup.sshExit}`}
 shift
 exec bash -c "$(printf '%s' "$*" | sed "s#${REMOTE}#${remoteFile}#g")" < "${calls}/$n.stdin"`,
 	);
-	fake(
-		join(bin, "systemctl"),
+	exe(
+		"systemctl",
 		`echo "$*" >> "${calls}/systemctl.log"; [ "$1" != is-active ] || exit ${setup.active ? 0 : 3}`,
 	);
 	const result = spawnSync("bash", [join(root, "deploy", "bootstrap-env.sh"), ...(setup.args ?? [])], {
@@ -117,19 +107,16 @@ exec bash -c "$(printf '%s' "$*" | sed "s#${REMOTE}#${remoteFile}#g")" < "${call
 	const systemctl = existsSync(join(calls, "systemctl.log"))
 		? read("systemctl.log").split("\n").slice(0, -1)
 		: [];
-	return { ...result, ssh, systemctl, remote, remoteFile };
+	const text = () => readFileSync(remoteFile, "utf8");
+	return { ...result, ssh, systemctl, remote, remoteFile, text };
 }
-
-const remoteText = (r: ReturnType<typeof run>) => readFileSync(r.remoteFile, "utf8");
-const envValues = (env: string) =>
-	env.split("\n").flatMap((l) => (/^[A-Z_]+=./.test(l) ? [l.slice(l.indexOf("=") + 1)] : []));
 
 describe("deploy/bootstrap-env.sh: an existing remote file", () => {
 	it("stops with 3 before any write when --force is absent", () => {
 		const r = run({ remote: "OLD=1\n" });
 		expect(r.status, r.stderr).toBe(3);
 		expect(r.ssh.map((c) => c.args)).toEqual([[HOST, `test -s ${REMOTE}`]]);
-		expect(remoteText(r)).toBe("OLD=1\n");
+		expect(r.text()).toBe("OLD=1\n");
 		expect(r.stderr).toContain("--force");
 	});
 
@@ -137,7 +124,7 @@ describe("deploy/bootstrap-env.sh: an existing remote file", () => {
 		const r = run({ remote: "OLD=1\n", args: ["--force"] });
 		expect(r.status, r.stderr).toBe(0);
 		expect(r.ssh.map((c) => c.args[1])).not.toContain(`test -s ${REMOTE}`);
-		expect(remoteText(r)).toBe(EXPECTED);
+		expect(r.text()).toBe(EXPECTED);
 	});
 
 	it("writes nothing when the check itself fails (ssh exit 255)", () => {
@@ -152,47 +139,45 @@ describe("deploy/bootstrap-env.sh: content sent on stdin", () => {
 	it("sends the three keys, the two constants, then the allowlisted keys .env sets, nothing else", () => {
 		const r = run();
 		expect(r.status, r.stderr).toBe(0);
-		const writes = r.ssh.filter((c) => c.stdin !== "");
-		expect(writes.map((c) => c.args)).toEqual([[HOST, WRITE]]);
-		expect(writes[0]?.stdin).toBe(EXPECTED);
-		expect(remoteText(r)).toBe(EXPECTED);
+		expect(r.ssh.filter((c) => c.stdin !== "")).toEqual([{ args: [HOST, WRITE], stdin: EXPECTED }]);
+		expect(r.text()).toBe(EXPECTED);
 	});
 
 	it("follows the allowlist order, whatever the order in .env", () => {
-		const optional = OPTIONAL.map((k) => `${k}=fake-${k.toLowerCase()}`);
-		const r = run({ env: lines(...[...optional].reverse(), FIRECRAWL, ...REQUIRED) });
+		const optional = OPTIONAL.split(/\s+/).map((k) => `${k}=fake-${k.toLowerCase()}`);
+		const r = run({ env: lines(...[...KEYS, ...optional].reverse()) });
 		expect(r.status, r.stderr).toBe(0);
-		expect(remoteText(r)).toBe(lines(...REQUIRED, FIRECRAWL, ...CONSTANTS, ...optional));
+		expect(optional).toHaveLength(11);
+		expect(r.text()).toBe(lines(...KEYS, ...CONSTANTS, ...optional));
 	});
 
 	it("puts no .env value in ssh's arguments, on stdout or on stderr", () => {
 		const r = run({ active: true });
 		expect(r.status, r.stderr).toBe(0);
-		const values = envValues(ENV);
-		expect(values.length).toBeGreaterThan(8);
+		const values = ENV.split("\n").flatMap((l) =>
+			/^[A-Z_]+=./.test(l) ? [l.slice(l.indexOf("=") + 1)] : [],
+		);
+		expect(values).toHaveLength(11);
 		const visible = [...r.ssh.flatMap((c) => c.args), r.stdout, r.stderr].join("\n");
 		for (const value of values) expect(visible).not.toContain(value);
 	});
 
+	// The quotes are fine on a key that never leaves this host: only forwarded values are restricted.
 	it("parses .env without sourcing it: a command in a value is never run", () => {
 		const marker = join(tmp("bootstrap-env-marker-"), "ran");
-		const r = run({ env: `${ENV}HOOK=$(touch ${marker})\n` });
+		const r = run({ env: `${ENV}HOOK="$(touch ${marker})"\n` });
 		expect(r.status, r.stderr).toBe(0);
 		expect(existsSync(marker)).toBe(false);
 	});
 
-	const without = (key: string) => ENV.replace(new RegExp(`^${key}=.*\\n`, "m"), "");
+	const drop = (key: string) => ENV.replace(new RegExp(`^${key}=.*\\n`, "m"), "");
 	it.each<[string, string, string | null, string[]?]>([
-		["a missing GEMINI_API_KEY", "GEMINI_API_KEY", without("GEMINI_API_KEY")],
-		["a missing TAVILY_API_KEY", "TAVILY_API_KEY", without("TAVILY_API_KEY")],
-		["an empty FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY", ENV.replace(FIRECRAWL, "FIRECRAWL_API_KEY=")],
-		[
-			"a quoted value",
-			":2: GEMINI_API_KEY",
-			ENV.replace(REQUIRED[0] as string, 'GEMINI_API_KEY="fake-q-0007"'),
-		],
-		["a duplicated key", "APNS_KEY_ID", `${ENV}APNS_KEY_ID=fake-dup-0008\n`],
-		["a line that is not KEY=value", ":15:", `${ENV}export fake-line-0009\n`],
+		["a missing GEMINI_API_KEY", "GEMINI_API_KEY", drop("GEMINI_API_KEY")],
+		["a missing TAVILY_API_KEY", "TAVILY_API_KEY", drop("TAVILY_API_KEY")],
+		["an empty FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY", ENV.replace(KEYS[2] as string, "FIRECRAWL_API_KEY=")],
+		["a quoted value", ":2: GEMINI_API_KEY", ENV.replace(KEYS[0] as string, 'GEMINI_API_KEY="fake-q-07"')],
+		["a duplicated key", "APNS_KEY_ID", `${ENV}APNS_KEY_ID=fake-dup-08\n`],
+		["a line that is not KEY=value", ":15:", `${ENV}export fake-line-09\n`],
 		["a missing .env", ".env", null],
 		["an unknown argument", "usage", ENV, ["--yes"]],
 	])("exits 2 before any ssh on %s, naming the line or key, never the value", (_n, mention, env, args) => {
@@ -204,7 +189,7 @@ describe("deploy/bootstrap-env.sh: content sent on stdin", () => {
 	});
 });
 
-describe("deploy/bootstrap-env.sh: remote write", () => {
+describe("deploy/bootstrap-env.sh: remote write and restart", () => {
 	it("creates the file in 600 under umask 077, through a temporary file renamed in place", () => {
 		const r = run({
 			args: ["--force"],
@@ -216,7 +201,7 @@ describe("deploy/bootstrap-env.sh: remote write", () => {
 		expect(r.status, r.stderr).toBe(0);
 		expect(statSync(r.remoteFile).mode & 0o777).toBe(0o600);
 		expect(readdirSync(r.remote)).toEqual(["odyssey-music.env"]);
-		expect(remoteText(r)).toBe(EXPECTED);
+		expect(r.text()).toBe(EXPECTED);
 	});
 
 	it("keeps the old file and restarts nothing when the write fails", () => {
@@ -227,12 +212,10 @@ describe("deploy/bootstrap-env.sh: remote write", () => {
 			before: (dir) => mkdirSync(join(dir, "odyssey-music.env.tmp")),
 		});
 		expect(r.status).toBe(1);
-		expect(remoteText(r)).toBe("OLD=1\n");
+		expect(r.text()).toBe("OLD=1\n");
 		expect(r.systemctl).toEqual([]);
 	});
-});
 
-describe("deploy/bootstrap-env.sh: restart", () => {
 	it.each([
 		[true, ["is-active --quiet odyssey-server.service", "restart odyssey-server.service"]],
 		[false, ["is-active --quiet odyssey-server.service"]],
@@ -240,6 +223,5 @@ describe("deploy/bootstrap-env.sh: restart", () => {
 		const r = run({ active });
 		expect(r.status, r.stderr).toBe(0);
 		expect(r.systemctl).toEqual(expected);
-		expect(remoteText(r)).toBe(EXPECTED);
 	});
 });
