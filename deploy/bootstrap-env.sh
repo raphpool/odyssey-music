@@ -8,7 +8,7 @@ set -euo pipefail
 # lives only on the droplet.
 #
 # Usage:
-#   bash deploy/bootstrap-env.sh
+#   bash deploy/bootstrap-env.sh [--force]
 #
 # Reads $REPO_ROOT/.env (must contain GEMINI_API_KEY / TAVILY_API_KEY /
 # FIRECRAWL_API_KEY) and writes /etc/odyssey-music.env on $SERVER with
@@ -18,41 +18,88 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$REPO_ROOT/deploy/target.sh"
 load_deploy_target # TRA-868: SERVER comes from deploy/target.env, the caller's SERVER wins
 
-if [[ ! -f "$REPO_ROOT/.env" ]]; then
-  echo "ERROR: missing $REPO_ROOT/.env (need GEMINI_API_KEY / TAVILY_API_KEY / FIRECRAWL_API_KEY)" >&2
-  exit 1
+# TRA-879 (2026-12-02): the file used to be rewritten whole with three keys (a rerun on production erased the
+# MOBILE_*, APNS_* and EXPO_ACCESS_TOKEN keys added there by hand), passed on ssh's command line (visible in `ps`).
+# Now an existing file needs --force (exit 3 otherwise), the content is complete and it travels on ssh's stdin
+# only. Exit 2: a usage error or a missing required key; the service restarts only if it is running.
+die() {
+	echo "ERROR: $2" >&2
+	exit "$1"
+}
+FORCE=0
+[[ "$*" == "--force" ]] && FORCE=1
+[[ $# -eq 0 || $FORCE -eq 1 ]] || die 2 "usage: bash deploy/bootstrap-env.sh [--force]"
+
+ENV_FILE="$REPO_ROOT/.env"
+REMOTE_FILE=/etc/odyssey-music.env
+REQUIRED=(GEMINI_API_KEY TAVILY_API_KEY FIRECRAWL_API_KEY)
+# The optional keys the server reads (src/env.ts, src/config.ts, src/server.ts, src/flags.ts), written in this
+# order when .env sets them to a non-empty value. Nothing else in .env leaves this host: PORT and
+# ODYSSEY_CACHE_DIR are the production constants below, the release-slug flag lives in the systemd unit (TRA-509).
+OPTIONAL=(MOBILE_PUSH_ENABLED MOBILE_APNS_PUSH_ENABLED APNS_KEY_ID APNS_TEAM_ID APNS_PRIVATE_KEY_PATH
+	APNS_TOPIC_PREVIEW APNS_TOPIC_PRODUCTION EXPO_ACCESS_TOKEN ODYSSEY_ON_DEMAND_IMAGES ODYSSEY_PREVIEWS MB_USER_AGENT)
+
+# Sets DOTENV_<KEY> for each required or optional key of .env. Same grammar as deploy/target.env (target.sh):
+# parsed, never sourced (nothing is expanded or run); a line is blank, a comment or KEY=value. Unlike target.env a
+# value may be empty (the key is then skipped) or hold inner spaces (MB_USER_AGENT does). Errors name the line and
+# the key, never the value. No associative array: macOS runs bash 3.2.
+read_env_file() {
+	local LC_ALL=C line="" key value n=0 seen=" "
+	for key in "${REQUIRED[@]}" "${OPTIONAL[@]}"; do unset "DOTENV_$key"; done
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		n=$((n + 1))
+		line="${line%$'\r'}"
+		[[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+		[[ "$line" =~ ^[A-Z_][A-Z0-9_]*= ]] || die 2 "$ENV_FILE:$n: not KEY=value, a comment or blank (line not shown)"
+		key="${line%%=*}"
+		value="${line#*=}"
+		case " ${REQUIRED[*]} ${OPTIONAL[*]} " in *" $key "*) ;; *) continue ;; esac
+		[[ "$seen" != *" $key "* ]] || die 2 "$ENV_FILE:$n: $key is already set on an earlier line"
+		# systemd strips quotes, backslashes and edge spaces from an EnvironmentFile value while deploy-server.sh
+		# greps the raw line: refusing them keeps both readings identical.
+		case "$value" in *[\"\'\\[:cntrl:]]* | [[:space:]]* | *[[:space:]])
+			die 2 "$ENV_FILE:$n: $key: no quotes, backslashes, control characters or edge spaces (value not shown)" ;;
+		esac
+		seen+="$key "
+		printf -v "DOTENV_$key" '%s' "$value"
+	done <"$ENV_FILE"
+}
+
+[[ -f "$ENV_FILE" && -r "$ENV_FILE" ]] || die 2 "missing $ENV_FILE (need ${REQUIRED[*]})"
+read_env_file
+content="" names=""
+for key in "${REQUIRED[@]}"; do
+	ref="DOTENV_$key"
+	[[ -n "${!ref:-}" ]] || die 2 "$key is missing or empty in $ENV_FILE"
+	content+="$key=${!ref}"$'\n'
+done
+content+="ODYSSEY_CACHE_DIR=/opt/odyssey-music/cache"$'\n'"PORT=18792"$'\n'
+for key in "${OPTIONAL[@]}"; do
+	ref="DOTENV_$key"
+	if [[ -n "${!ref:-}" ]]; then
+		content+="$key=${!ref}"$'\n'
+		names+=" $key"
+	fi
+done
+
+if [[ $FORCE -eq 0 ]]; then
+	status=0
+	ssh "$SERVER" "test -s $REMOTE_FILE" </dev/null || status=$?
+	[[ $status -ne 0 ]] || die 3 "$REMOTE_FILE exists on $SERVER; --force replaces it whole (keys not in .env are lost)"
+	[[ $status -eq 1 ]] || die 1 "could not check $REMOTE_FILE on $SERVER (ssh exit $status); nothing written"
 fi
 
-set -a
-. "$REPO_ROOT/.env"
-set +a
+echo "==> Writing $REMOTE_FILE on $SERVER: ${REQUIRED[*]} ODYSSEY_CACHE_DIR PORT$names"
+# One command, the content on its stdin: no value on any command line. umask 077 creates the temporary file
+# in 0600 (rm -f first: a leftover would keep its own mode); mv swaps it in atomically, so the service never
+# reads a half-written file and a failed write leaves the previous one in place.
+printf '%s' "$content" | ssh "$SERVER" \
+	"umask 077; rm -f $REMOTE_FILE.tmp; cat > $REMOTE_FILE.tmp && mv -f $REMOTE_FILE.tmp $REMOTE_FILE" ||
+	die 1 "writing $REMOTE_FILE on $SERVER failed; the previous file, if any, is unchanged"
 
-: "${GEMINI_API_KEY:?missing in .env}"
-: "${TAVILY_API_KEY:?missing in .env}"
-: "${FIRECRAWL_API_KEY:?missing in .env}"
-
-echo "==> Writing /etc/odyssey-music.env on $SERVER"
-ssh "$SERVER" \
-  GEMINI_API_KEY="$GEMINI_API_KEY" \
-  TAVILY_API_KEY="$TAVILY_API_KEY" \
-  FIRECRAWL_API_KEY="$FIRECRAWL_API_KEY" \
-  bash -s <<'REMOTE'
-set -euo pipefail
-umask 077
-cat > /etc/odyssey-music.env <<EOF
-GEMINI_API_KEY=$GEMINI_API_KEY
-TAVILY_API_KEY=$TAVILY_API_KEY
-FIRECRAWL_API_KEY=$FIRECRAWL_API_KEY
-ODYSSEY_CACHE_DIR=/opt/odyssey-music/cache
-PORT=18792
-EOF
-chmod 600 /etc/odyssey-music.env
-echo "  -> /etc/odyssey-music.env written ($(wc -c < /etc/odyssey-music.env) bytes)"
-
-if systemctl is-active --quiet odyssey-server.service; then
+ssh "$SERVER" 'if systemctl is-active --quiet odyssey-server.service; then
   echo "  -> restarting odyssey-server.service to pick up new env"
   systemctl restart odyssey-server.service
-fi
-REMOTE
+fi' </dev/null
 
 echo "==> Bootstrap complete."
