@@ -15,7 +15,8 @@ jobs:
     # runs with write access to pull requests. This job is then skipped, which `review-gate` reads as a missing
     # review: it waits for the full polling window, then fails closed. That blocks the merge, on purpose.
     if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
-    # 2026-11-16 (TRA-703): hosted runner, the self-hosted ones have been off since 2026-10-24.
+    # 2026-11-16 (TRA-703): hosted runner. Corrected 2026-12-02 (TRA-905): the former Linux runners were not off,
+    # they stayed online until 2026-12-01, then were unregistered; their machine was deleted on 2026-12-02 (TRA-899).
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -28,9 +29,8 @@ jobs:
       checks: read
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-905, 2026-12-02), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
@@ -157,8 +157,9 @@ jobs:
 
       - name: Clear any previous verdict
         if: steps.decide.outputs.decision != 'reuse'
-        # runner.temp is emptied by the runner between jobs, but claude-code-action itself notes
-        # that this cleanup is not reliably honored on persistent self-hosted runners.
+        # runner.temp is emptied by the runner between jobs, but claude-code-action itself notes that this
+        # cleanup is not reliably honored on persistent runners like the former ones; kept on the hosted VM
+        # (TRA-905, 2026-12-02), where it costs nothing.
         run: rm -f "$RUNNER_TEMP/review.json"
 
       - name: Review Claude
@@ -168,8 +169,8 @@ jobs:
           # Token d'abonnement : la review est facturée sur le plan Max,
           # pas en crédits API. C'est le principal levier de coût du process.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # 2026-09-17 (TRA-246): the verdict lives in runner.temp, not /tmp. On the self-hosted
-          # runner /tmp persists across jobs, so a review that wrote nothing let the Gate read the
+          # 2026-09-17 (TRA-246): the verdict lives in runner.temp, not /tmp. On the former runners
+          # /tmp persisted across jobs, so a review that wrote nothing let the Gate read the
           # previous PR's verdict (#219's "pass" was still there during #215's review). The runner
           # empties runner.temp at the start and end of every job, and each runner has its own.
           prompt: |

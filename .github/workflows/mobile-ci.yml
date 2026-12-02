@@ -1,7 +1,7 @@
 name: mobile-ci
 
 # No push trigger (TRA-411, 2026-10-12): main is strict-protected, so the merge commit is the tree this
-# check already ran on the PR; a push run only held a self-hosted runner while the next PR waited.
+# check already ran on the PR; a push run only held one of the former runners while the next PR waited.
 # Path filter (TRA-415, TRA-417, 2026-10-12): #338 changed 3 lines under .claude/ and held the `ios` runner for
 # 19 min while the light jobs queued behind each other; after TRA-415 ignored .claude/, docs/ and *.md, #341
 # (only vitest.config.ts and a vitest setup file) still started the native checks. A deny-list is never
@@ -35,12 +35,13 @@ jobs:
   mobile-check:
     # Draft PRs are excluded until GitHub emits ready_for_review for this workflow.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    # 2026-11-16 (TRA-703): hosted runner, the self-hosted ones have been off since 2026-10-24.
+    # 2026-11-16 (TRA-703): hosted runner. Corrected 2026-12-02 (TRA-905): the former Linux runners were not off,
+    # they stayed online until 2026-12-01, then were unregistered; their machine was deleted on 2026-12-02 (TRA-899).
     runs-on: ubuntu-latest
     steps:
       - name: Isolate HOME from the runner host account
-        # The self-hosted runner uses a personal macOS account. Keep npm and git configuration
-        # inside the job so the workflow cannot write to the host account's HOME.
+        # 2026-09-26 (TRA-289): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-905, 2026-12-02), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
