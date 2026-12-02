@@ -1,4 +1,7 @@
 # Full site, installed once the certificate exists (see odyssey-bootstrap.conf.tmpl).
+# It owns the whole host: it is the only site of track1.ciree.studio, a host given to odyssey alone (server
+# move plan, decisions D-R1 and D2), and its `/` redirects to the page. It replaces the vhost of the old server
+# and is never installed beside another site naming the same host: nginx would keep only the first one loaded.
 # Rendered with: envsubst '${ODYSSEY_DOMAIN} ${ODYSSEY_WEB_ROOT}'
 # so that $host, $request_uri and the other nginx variables are left to nginx.
 # ODYSSEY_DOMAIN is ODYSSEY_PUBLIC_ORIGIN of deploy/target.env without "https://"; the bootstrap template
@@ -29,6 +32,12 @@ server {
 
 	location = / {
 		return 302 /labs/odyssey/;
+	}
+
+	# Without a catch-all, any other path fell back to nginx's compiled default root and /index.html served the
+	# stock "Welcome to nginx!" page of the Ubuntu package (2026-12-02, review of PR #773).
+	location / {
+		return 404;
 	}
 
 	# The prefix location below needs the trailing slash, and nginx only adds it by itself for proxy_pass

@@ -154,6 +154,14 @@ describe("redirects and TLS", () => {
 		expect(stripComments(final)).toMatch(/location = \/labs\/odyssey \{[^}]*return 301 \/labs\/odyssey\/;/);
 	});
 
+	it("answers 404 to any other path of the https site instead of nginx's default root", () => {
+		// Without it, /index.html served the stock "Welcome to nginx!" page (review of PR #773).
+		const text = stripComments(final);
+		const tls = text.slice(text.indexOf("listen 443"));
+		expect(tls).toMatch(/location \/ \{\s*return 404;\s*\}/);
+		expect(directiveValues(tls, "root")).toEqual([]);
+	});
+
 	it("allows only TLS 1.2 and 1.3", () => {
 		expect(directiveValues(final, "ssl_protocols")).toEqual(["TLSv1.2 TLSv1.3"]);
 	});
@@ -213,6 +221,7 @@ describe("proxy settings", () => {
 	});
 });
 
+// Until the switch, deploy/target.env still names the old host: what is pinned is the rule, not the value.
 describe("rendering from the repo", () => {
 	it("derives ODYSSEY_DOMAIN from the committed ODYSSEY_PUBLIC_ORIGIN as a bare host", () => {
 		const origin = new URL(PUBLIC_ORIGIN);
