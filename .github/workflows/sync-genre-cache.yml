@@ -28,8 +28,10 @@ concurrency:
 
 jobs:
   sync-genre-cache:
-    # 2026-11-30 (TRA-870): hosted runner. The former Linux runners have been off since 2026-10-24 and will not
-    # come back (public repository); this workflow was disabled by hand on 2026-11-01 for that reason.
+    # 2026-11-30 (TRA-870): hosted runner; the former Linux runners will not come back (public repository).
+    # Corrected 2026-12-02 (TRA-905): they were not off, they stayed online until 2026-12-01, then were
+    # unregistered; their machine was deleted on 2026-12-02 (TRA-899). This workflow had been disabled by hand
+    # on 2026-11-01.
     runs-on: ubuntu-latest
     # Higher than deploy.yml's 15: an apply dispatch runs the whole snapshot+union sequence twice
     # (once for the preview artifact below, once again inside --apply itself), on a real remote

@@ -128,11 +128,6 @@ const HOSTED = [
 ];
 // TRA-729 (2026-11-17): ios-testflight.yml signs and uploads, so it needs the same hosted macOS image as ios-ci.yml.
 const MACOS = ["ios-ci.yml", "ios-testflight.yml"];
-// TRA-870 (2026-11-30): the contract is "no `self-hosted` left in .github/workflows/, comments included". These
-// files still carry stale comments about the old runners and are left to a follow-up: ai-review.yml and
-// review-gate.yml are the review gate and were kept out of this change on purpose; mobile-ci.yml was outside
-// the ticket's scope. Remove a file from this list once it is cleaned up; the test then pins it.
-const STALE_SELF_HOSTED_COMMENTS = ["ai-review.yml", "review-gate.yml", "mobile-ci.yml"];
 
 describe("runner labels by workflow (TRA-650, TRA-703, TRA-870)", () => {
 	const workflowFiles = readdirSync(".github/workflows").filter((file) => /\.ya?ml$/.test(file));
@@ -164,11 +159,13 @@ describe("runner labels by workflow (TRA-650, TRA-703, TRA-870)", () => {
 	});
 
 	// Raw source on purpose, like the ios-ci.yml check above: a comment must not keep describing the old runners.
-	it("mentions self-hosted nowhere, comments included, outside the files still listed as stale", () => {
-		for (const file of workflowFiles.filter((name) => !STALE_SELF_HOSTED_COMMENTS.includes(name))) {
+	// TRA-870 (2026-11-30) set the contract "no `self-hosted` left in .github/workflows/, comments included" but
+	// exempted ai-review.yml, review-gate.yml and mobile-ci.yml; TRA-905 (2026-12-02) cleaned them, so every
+	// workflow is held to it.
+	it("mentions self-hosted nowhere, comments included", () => {
+		for (const file of workflowFiles) {
 			expect(`${file}: ${readFileSync(join(".github/workflows", file), "utf8")}`).not.toMatch(/self-hosted/i);
 		}
-		for (const file of STALE_SELF_HOSTED_COMMENTS) expect(workflowFiles).toContain(file);
 	});
 
 	it("requests the macOS label in no workflow outside the macOS table", () => {
