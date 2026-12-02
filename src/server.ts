@@ -33,7 +33,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { join } from "node:path";
 import { NodeCache } from "./cache.js";
 import { buildCacheIndex, type CacheIndex, createCacheIndexHolder } from "./cache-index.js";
-import { pipelineConfig, readApnsPushConfiguration, serverConfig, streamConfig } from "./config.js";
+import { pipelineConfig, readApnsPushConfiguration, serverConfig } from "./config.js";
 import { loadEnv } from "./env.js";
 import { AppError, isNotFoundError } from "./errors.js";
 import { onDemandImagesEnabled } from "./flags.js";
@@ -65,21 +65,13 @@ import { createNodeService, withoutL10n } from "./services/node-service.js";
 import { createSearchService } from "./services/search-service.js";
 import { makeSimilarArtistsResolver } from "./similar-artists-wiring.js";
 import { isReadableSlug } from "./slug.js";
-import { handleStream } from "./stream.js";
 import { LINKABLE_TYPES, resolveStreamingLinks } from "./streaming-links.js";
 import { makePipelineTranslator } from "./translation/pipeline-translator.js";
 import type { EdgeRef, NodeType, Slug } from "./types.js";
 import { toWebLinksResponse } from "./web-links.js";
-import {
-	invalidateSidecar,
-	readValidatedSidecar,
-	resolveYouTube,
-	type YouTubeResolution,
-} from "./youtube.js";
 
 const PORT = serverConfig.port;
 const CACHE_DIR = serverConfig.cacheDir;
-const STREAM_CACHE_DIR = streamConfig.cacheDir;
 
 const env = loadEnv();
 const cache = new NodeCache(CACHE_DIR);
@@ -396,24 +388,6 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
 		json(res, 200, { ...result, node: withoutL10n(result.node) });
 		return;
 	}
-	// GET /resolve/:trackSlug → returns {videoId, url, title, resolvedAt}, cached
-	// in a sidecar file. Slug is the bare slug ("track:foo") or just the name part.
-	if (req.method === "GET" && path.startsWith("/resolve/")) {
-		const raw = decodeSlugParam(path.slice("/resolve/".length));
-		if (!raw) {
-			json(res, 400, { error: "missing or malformed slug" });
-			return;
-		}
-		const force = url.searchParams.get("force") === "1";
-		await handleResolve(res, raw, force);
-		return;
-	}
-	// GET /stream/:videoId → pipes audio (m4a) with HTTP Range support.
-	if (req.method === "GET" && path.startsWith("/stream/")) {
-		const videoId = decodeURIComponent(path.slice("/stream/".length));
-		await handleStream(req, res, { videoId, streamCacheDir: STREAM_CACHE_DIR });
-		return;
-	}
 	json(res, 404, { error: "not found", path });
 }
 
@@ -500,49 +474,6 @@ async function handleLinks(res: ServerResponse, slug: Slug, force: boolean): Pro
 		resolved ? "public, max-age=86400, stale-while-revalidate=3600" : "public, max-age=600",
 	);
 	json(res, 200, toWebLinksResponse(slug, links));
-}
-
-async function handleResolve(res: ServerResponse, rawSlug: string, force = false): Promise<void> {
-	const slug = (rawSlug.startsWith("track:") ? rawSlug : `track:${rawSlug}`) as Slug;
-	// Load node first so we can validate the cached sidecar against the current
-	// artist/track names. A poisoned sidecar (right slug, wrong videoId) is
-	// dropped here and re-resolved transparently.
-	const node = await cache.get(slug).catch((e: unknown) => {
-		if (isNotFoundError(e)) return null;
-		throw e;
-	});
-	if (!node || node.type !== "track") {
-		json(res, 404, { error: "track not cached", slug });
-		return;
-	}
-	const artistsField = (node as unknown as { artists?: EdgeRef[] }).artists;
-	const artistName = Array.isArray(artistsField) && artistsField[0] ? artistsField[0].name : undefined;
-
-	if (force) {
-		await invalidateSidecar(CACHE_DIR, slug);
-	} else {
-		const cached = await readValidatedSidecar(CACHE_DIR, slug, node.name, artistName);
-		if (cached) {
-			res.setHeader("Cache-Control", "public, max-age=86400");
-			json(res, 200, { source: "cache", ...cached });
-			return;
-		}
-	}
-
-	try {
-		const r: YouTubeResolution = await resolveYouTube({
-			trackSlug: slug,
-			trackName: node.name,
-			...(artistName ? { artistName } : {}),
-			cacheDir: CACHE_DIR,
-			tavilyApiKey: env.TAVILY_API_KEY,
-			force,
-		});
-		json(res, 200, { source: "resolved", ...r });
-	} catch (e) {
-		const msg = e instanceof Error ? e.message : String(e);
-		json(res, 502, { error: "resolve failed", detail: msg });
-	}
 }
 
 async function readJson<T>(req: IncomingMessage): Promise<T> {

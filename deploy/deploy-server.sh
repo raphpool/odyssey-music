@@ -118,19 +118,6 @@ if grep -qx 'MOBILE_APNS_PUSH_ENABLED=true' /etc/odyssey-music.env; then
   fi
 fi
 
-# yt-dlp + ffmpeg are required by the /stream endpoint (audio player on track pages).
-# yt-dlp downloads bestaudio (usually m4a); ffmpeg is its remuxing dependency.
-if ! command -v yt-dlp >/dev/null 2>&1; then
-  echo "  -> installing yt-dlp"
-  curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
-  chmod +x /usr/local/bin/yt-dlp
-fi
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "  -> installing ffmpeg"
-  apt-get update -qq && apt-get install -y -qq ffmpeg
-fi
-
-mkdir -p /opt/odyssey-music/stream-cache
 # The mobile generation and push registries contain paid-work state plus notification
 # reservations. They must survive source replacement and remain private to the service account.
 install -d -m 0700 -o root -g root /var/lib/track1-mobile

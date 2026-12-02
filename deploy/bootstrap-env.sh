@@ -44,7 +44,6 @@ GEMINI_API_KEY=$GEMINI_API_KEY
 TAVILY_API_KEY=$TAVILY_API_KEY
 FIRECRAWL_API_KEY=$FIRECRAWL_API_KEY
 ODYSSEY_CACHE_DIR=/opt/odyssey-music/cache
-STREAM_CACHE_DIR=/opt/odyssey-music/stream-cache
 PORT=18792
 EOF
 chmod 600 /etc/odyssey-music.env

@@ -484,7 +484,6 @@ start_contract_harness() {
 		PATH="$PATH" \
 		ODYSSEY_CACHE_DIR="$contract_dir/cache" \
 		MOBILE_STATE_DIR="$contract_dir/mobile-state" \
-		STREAM_CACHE_DIR="$contract_dir/stream-cache" \
 		MB_BASE_URL="http://127.0.0.1:1" \
 		MOBILE_PUSH_ENABLED="false" \
 		MOBILE_APNS_PUSH_ENABLED="false" \

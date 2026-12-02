@@ -1,13 +1,12 @@
 /**
  * Shared text matching for external-catalog lookups.
  *
- * Both the YouTube picker and the streaming-link resolver face the same problem:
+ * Entity lookups against external catalogs (e.g. the streaming-link resolver) face the same problem:
  * a search API returns a plausible-looking result that is in fact a different
  * entity (a cover, a tribute album, "Volume II" instead of the record we asked
  * for). The gate below is the part that logic has in common — token coverage of
  * the expected name plus a hard requirement on the artist when it is known.
- * Domain-specific ranking (YouTube's "official"/"topic" bonuses) stays with the
- * caller; this module only decides "is this the same thing at all".
+ * Domain-specific ranking stays with the caller; this module only decides "is this the same thing at all".
  */
 
 /**
