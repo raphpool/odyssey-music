@@ -149,6 +149,11 @@ describe("redirects and TLS", () => {
 		expect(text).toMatch(/listen 443 ssl http2;/);
 	});
 
+	it("redirects /labs/odyssey without its trailing slash to the page", () => {
+		// The prefix location needs the slash and alias does not add it: this was a 404 (review of PR #773).
+		expect(stripComments(final)).toMatch(/location = \/labs\/odyssey \{[^}]*return 301 \/labs\/odyssey\/;/);
+	});
+
 	it("allows only TLS 1.2 and 1.3", () => {
 		expect(directiveValues(final, "ssl_protocols")).toEqual(["TLSv1.2 TLSv1.3"]);
 	});

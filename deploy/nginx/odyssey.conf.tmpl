@@ -31,6 +31,13 @@ server {
 		return 302 /labs/odyssey/;
 	}
 
+	# The prefix location below needs the trailing slash, and nginx only adds it by itself for proxy_pass
+	# locations: without this, /labs/odyssey answered 404 (2026-12-02, review of PR #773). It is the
+	# contact URL src/config.ts sends to MusicBrainz in its User-Agent.
+	location = /labs/odyssey {
+		return 301 /labs/odyssey/;
+	}
+
 	# The page is a handful of static files, so `index` is enough. try_files is avoided on purpose:
 	# combined with alias it resolves against the wrong path.
 	location /labs/odyssey/ {
