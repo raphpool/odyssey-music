@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadEnv } from "../src/env.js";
+import { loadEnv, readApnsPushConfiguration } from "../src/env.js";
 
 // TRA-242: TAVILY_API_KEY is only required when the search provider is (or defaults to)
 // "tavily". GEMINI_API_KEY and FIRECRAWL_API_KEY stay required regardless of provider.
@@ -57,5 +57,72 @@ describe("loadEnv", () => {
 			TAVILY_API_KEY: "tavily-key",
 			FIRECRAWL_API_KEY: "firecrawl-key",
 		});
+	});
+});
+
+// TRA-871: APNs topics are validated by shape, not by equality with a hard-coded bundle id.
+describe("readApnsPushConfiguration", () => {
+	const stubApns = (production: string, preview: string) => {
+		vi.stubEnv("APNS_KEY_ID", "ABCDE12345");
+		vi.stubEnv("APNS_TEAM_ID", "FGHIJ67890");
+		vi.stubEnv("APNS_PRIVATE_KEY_PATH", "/etc/odyssey-music/apns.p8");
+		vi.stubEnv("APNS_TOPIC_PRODUCTION", production);
+		vi.stubEnv("APNS_TOPIC_PREVIEW", preview);
+	};
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	it("accepts the current production and preview topics", () => {
+		stubApns("com.dropcliffs.track1", "com.dropcliffs.track1.preview");
+
+		expect(readApnsPushConfiguration()?.topics).toEqual({
+			production: "com.dropcliffs.track1",
+			preview: "com.dropcliffs.track1.preview",
+		});
+	});
+
+	it("accepts a renamed bundle id without a server code change", () => {
+		stubApns("fr.exemple.track1", "fr.exemple.track1.preview");
+
+		expect(readApnsPushConfiguration()?.topics).toEqual({
+			production: "fr.exemple.track1",
+			preview: "fr.exemple.track1.preview",
+		});
+	});
+
+	it("rejects swapped topics and names the faulty variable", () => {
+		stubApns("com.dropcliffs.track1.preview", "com.dropcliffs.track1");
+
+		expect(() => readApnsPushConfiguration()).toThrow(/APNS_TOPIC_PREVIEW/);
+	});
+
+	it("rejects a preview topic that is not production + .preview", () => {
+		stubApns("fr.exemple.track1", "com.dropcliffs.track1.preview");
+
+		expect(() => readApnsPushConfiguration()).toThrow(/APNS_TOPIC_PREVIEW/);
+	});
+
+	it("rejects a production topic without a dot and names the variable", () => {
+		stubApns("track1", "track1.preview");
+
+		expect(() => readApnsPushConfiguration()).toThrow(/APNS_TOPIC_PRODUCTION/);
+	});
+
+	it("rejects a production topic longer than 155 characters", () => {
+		const production = `com.${"a".repeat(152)}`;
+		expect(production).toHaveLength(156);
+		stubApns(production, `${production}.preview`);
+
+		expect(() => readApnsPushConfiguration()).toThrow(/APNS_TOPIC_PRODUCTION/);
+	});
+
+	it("still rejects a partial group", () => {
+		stubApns("com.dropcliffs.track1", "");
+
+		expect(() => readApnsPushConfiguration()).toThrow(
+			/requires key id, team id, private key path, and both topics/,
+		);
 	});
 });

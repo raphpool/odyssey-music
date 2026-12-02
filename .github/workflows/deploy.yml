@@ -25,13 +25,21 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, linux]
+    # 2026-11-30 (TRA-870): frozen until the switch to the new server (plan 4.5, risk R10). This workflow was
+    # never disabled in the Actions tab (the API said `active`; the dispatch of 2026-11-30 11:21 failed for
+    # want of a runner): the freeze only held because the former runners' label was unreachable. On a hosted
+    # runner the freeze has to live here: the job is skipped, on push and on dispatch, unless the repository
+    # variable DEPLOY_ENABLED is "true". No variable means no deploy, the safe default. enable-workflows.yml
+    # skips this file as well. Create the variable (Settings > Secrets and variables > Actions) to reopen it.
+    if: vars.DEPLOY_ENABLED == 'true'
+    # 2026-11-30 (TRA-870): hosted runner. The former Linux runners have been off since 2026-10-24 and will not
+    # come back (public repository).
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Isolate HOME from the runner host account
-        # 2026-09-17 (TRA-243): the self-hosted runner runs under Raphael's own macOS account, so
-        # anything writing to $HOME (npm, git, claude-code-action's ~/.claude/settings.json) must
-        # land in a job-scoped directory instead of his personal configuration.
+        # 2026-09-17 (TRA-243): written for the former runners, which ran under a personal account; kept on the
+        # hosted VM (TRA-870, 2026-11-30), where a job-scoped HOME is harmless.
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
@@ -47,12 +55,52 @@ jobs:
       - run: npm run typecheck
       - run: npm run test
 
+      - name: Read deployment target
+        # 2026-12-01 (TRA-869): deploy/target.env is the only file that names the production host; this step feeds
+        # the ssh-keyscan and, where the job has them, the smoke checks (the deploy scripts load the file themselves).
+        # Parsed with the rule of deploy/target.sh, never sourced; no workflow input reaches it. Identical in
+        # deploy.yml, sync-genre-cache.yml and pull-cache.yml (a test pins it).
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          file=deploy/target.env
+          keys="ODYSSEY_SSH_TARGET ODYSSEY_PUBLIC_ORIGIN ODYSSEY_WEB_ROOT"
+          fail() { echo "::error::$file: $1"; exit 2; }
+          [ -f "$file" ] && [ -r "$file" ] || fail "not a readable file"
+          for key in $keys; do printf -v "n_$key" '%s' 0; printf -v "v_$key" '%s' ""; done
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then continue; fi
+            [[ "$line" =~ ^[A-Z_]+=[^[:space:]]+$ ]] || fail "not KEY=value, a comment or blank: '$line'"
+            case " $keys " in
+              *" ${line%%=*} "*)
+                count="n_${line%%=*}"
+                printf -v "$count" '%s' $((${!count} + 1))
+                printf -v "v_${line%%=*}" '%s' "${line#*=}"
+                ;;
+            esac
+          done < "$file"
+          check() {
+            local count="n_$1" value="v_$1"
+            [ "${!count}" -eq 1 ] || fail "$1 must be defined exactly once (found ${!count})"
+            [[ "${!value}" =~ $2 ]] || fail "$1 has a malformed value '${!value}' (expected $2)"
+          }
+          check ODYSSEY_SSH_TARGET '^[a-z_][a-z0-9_-]*@[A-Za-z0-9.-]+$'
+          check ODYSSEY_PUBLIC_ORIGIN '^https://[a-z0-9.-]+$'
+          check ODYSSEY_WEB_ROOT '^/[A-Za-z0-9._/-]+$'
+          {
+            echo "ODYSSEY_SSH_TARGET=$v_ODYSSEY_SSH_TARGET"
+            echo "ODYSSEY_PUBLIC_ORIGIN=$v_ODYSSEY_PUBLIC_ORIGIN"
+            echo "ODYSSEY_WEB_ROOT=$v_ODYSSEY_WEB_ROOT"
+            echo "ODYSSEY_SSH_HOST=${v_ODYSSEY_SSH_TARGET#*@}"
+          } >> "$GITHUB_ENV"
+
       - name: Set up SSH
-        # 2026-09-17 (TRA-243): never write the deploy key to disk. On the self-hosted runner,
-        # ~/.ssh is Raphael's personal directory (the previous step overwrote ~/.ssh/id_ed25519),
-        # and OpenSSH resolves ~/.ssh from the password database, not from $HOME. The key lives in
-        # a job-scoped ssh-agent; known_hosts lives in $RUNNER_TEMP, enforced by an `ssh` wrapper
-        # put first on PATH (deploy scripts call `ssh` and `rsync`, which calls `ssh`).
+        # 2026-09-17 (TRA-243): never write the deploy key to disk. On the former runners ~/.ssh was a
+        # personal directory (the previous step overwrote ~/.ssh/id_ed25519), and OpenSSH resolves ~/.ssh
+        # from the password database, not from $HOME. The key lives in a job-scoped ssh-agent; known_hosts
+        # lives in $RUNNER_TEMP, enforced by an `ssh` wrapper put first on PATH (deploy scripts call `ssh`
+        # and `rsync`, which calls `ssh`). Kept on the hosted VM (TRA-870, 2026-11-30): still the safe default.
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
@@ -61,7 +109,7 @@ jobs:
           # A failed start would leave SSH_AUTH_SOCK pointing at the host user's own agent.
           test -n "${SSH_AGENT_PID:-}"
           printf '%s\n' "$DEPLOY_SSH_KEY" | ssh-add - > /dev/null
-          ssh-keyscan -H 46.101.167.241 > "$RUNNER_TEMP/known_hosts" 2> /dev/null
+          ssh-keyscan -H "$ODYSSEY_SSH_HOST" > "$RUNNER_TEMP/known_hosts" 2> /dev/null
           mkdir -p "$RUNNER_TEMP/bin"
           printf '#!/bin/bash\nexec /usr/bin/ssh -o UserKnownHostsFile="%s" "$@"\n' "$RUNNER_TEMP/known_hosts" > "$RUNNER_TEMP/bin/ssh"
           chmod 700 "$RUNNER_TEMP/bin/ssh"
@@ -80,17 +128,18 @@ jobs:
       - name: Smoke
         run: |
           set -euo pipefail
-          curl -fsS https://dropcliffs.com/api/odyssey/health; echo
-          curl -fsS https://dropcliffs.com/api/odyssey/version; echo
-          curl -fsS -o /dev/null -w "labs/odyssey HTTP %{http_code}\n" https://dropcliffs.com/labs/odyssey/
-          curl -fsS https://dropcliffs.com/api/odyssey/data.json -o "$RUNNER_TEMP/data.json" \
+          curl -fsS "$ODYSSEY_PUBLIC_ORIGIN/api/odyssey/health"; echo
+          curl -fsS "$ODYSSEY_PUBLIC_ORIGIN/api/odyssey/version"; echo
+          curl -fsS -o /dev/null -w "labs/odyssey HTTP %{http_code}\n" "$ODYSSEY_PUBLIC_ORIGIN/labs/odyssey/"
+          curl -fsS "$ODYSSEY_PUBLIC_ORIGIN/api/odyssey/data.json" -o "$RUNNER_TEMP/data.json" \
             || { echo "Smoke failed: GET /api/odyssey/data.json did not return HTTP 200" >&2; exit 1; }
           jq -e '(.nodes | type) == "array" and (.nodes | length > 0)' "$RUNNER_TEMP/data.json" >/dev/null \
             || { echo "Smoke failed: /api/odyssey/data.json body has no non-empty 'nodes' array" >&2; exit 1; }
           echo "data.json OK"
 
       - name: Stop SSH agent
-        # The runner host is persistent: do not leave the job's agent (and the key it holds) behind.
+        # Do not leave the job's agent (and the key it holds) behind: written for the former persistent runners, a
+        # safe default on any runner (TRA-870, 2026-11-30).
         if: always()
         run: |
           if [ -n "${SSH_AGENT_PID:-}" ]; then ssh-agent -k > /dev/null || true; fi

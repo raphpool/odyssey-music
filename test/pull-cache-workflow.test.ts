@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { removeTmpDirsAfterEach, tmp } from "./helpers/pull-cache.js";
 
 // Structural assertions on .github/workflows/pull-cache.yml (TRA-493), by text slicing like
 // test/sync-genre-cache-workflow.test.ts: no YAML parser. The behavior of the scripts it calls is covered
@@ -13,6 +15,8 @@ const prScript = readFileSync(join(REPO_ROOT, "scripts/ci/pull-cache-pr.sh"), "u
 const pullScript = readFileSync(join(REPO_ROOT, "deploy/pull-cache.sh"), "utf8");
 
 const steps = workflow.split(/\n {6}- /).slice(1);
+const deploySteps = deploy.split(/\n {6}- /).slice(1);
+removeTmpDirsAfterEach();
 const step = (start: string): string => {
 	const found = steps.find((s) => s.startsWith(start));
 	if (!found) throw new Error(`step "${start}" not found`);
@@ -39,9 +43,10 @@ describe("pull-cache workflow", () => {
 		expect(workflow).not.toMatch(/\n {4}env:/);
 	});
 
-	it("runs on the Linux runners, not the Mac", () => {
-		expect(workflow).toMatch(/runs-on: \[self-hosted, linux\]/);
-		expect(workflow).not.toMatch(/macOS|ARM64/);
+	// TRA-870 (2026-11-30): was the self-hosted Linux runners, off since 2026-10-24.
+	it("runs on the hosted Linux image, not the Mac", () => {
+		expect(workflow).toMatch(/^ {4}runs-on: ubuntu-latest\s*$/m);
+		expect(workflow).not.toMatch(/macOS|ARM64|self-hosted/);
 	});
 
 	it("authenticates with the deploy key held by a job-scoped ssh-agent, never written to disk", () => {
@@ -54,7 +59,72 @@ describe("pull-cache workflow", () => {
 		const deployHost = /ssh-keyscan -H (\S+)/.exec(deploy)?.[1];
 		expect(deployHost).toBeDefined();
 		expect(ssh).toContain(`ssh-keyscan -H ${deployHost}`);
+		expect(deployHost).toBe('"$ODYSSEY_SSH_HOST"');
 		expect(workflow).not.toMatch(/(secrets\.(?!DEPLOY_SSH_KEY|GITHUB_TOKEN))/);
+	});
+
+	// TRA-869: the step that turns deploy/target.env into the host the keyscan pins and the origin the
+	// smoke checks hit. Identical in the three SSH workflows, so a change of server is one file.
+	it("reads deploy/target.env in a step identical to deploy.yml's, before the SSH step", () => {
+		const ours = step("name: Read deployment target");
+		expect(ours).toBe(deploySteps.find((s) => s.startsWith("name: Read deployment target")));
+		expect(ours).not.toMatch(/inputs\./);
+		const order = steps.map((s) => s.split("\n")[0]);
+		expect(order.indexOf("name: Read deployment target")).toBeGreaterThan(-1);
+		expect(order.indexOf("name: Read deployment target")).toBeLessThan(order.indexOf("name: Set up SSH"));
+		expect(workflow).not.toMatch(/46\.101\.167\.241|dropcliffs\.com/);
+		expect(step("name: Set up SSH")).toContain('ssh-keyscan -H "$ODYSSEY_SSH_HOST"');
+	});
+
+	// The block is cut out of the YAML and run by bash in a scratch checkout, with a scratch GITHUB_ENV.
+	it("exports the four target variables from the committed file, and fails without an origin", () => {
+		const targetStep = step("name: Read deployment target");
+		const body = targetStep
+			.slice(targetStep.indexOf("run: |\n") + "run: |\n".length)
+			.split("\n")
+			.map((l) => l.replace(/^ {10}/, ""))
+			.join("\n");
+		const runIn = (targetEnv: string) => {
+			const cwd = tmp("read-target-");
+			mkdirSync(join(cwd, "deploy"));
+			writeFileSync(join(cwd, "deploy/target.env"), targetEnv);
+			const githubEnv = join(cwd, "github_env");
+			writeFileSync(githubEnv, "");
+			const out = spawnSync("bash", ["-e", "-c", body], {
+				cwd,
+				encoding: "utf8",
+				env: { PATH: process.env.PATH ?? "", GITHUB_ENV: githubEnv },
+			});
+			return { out, written: readFileSync(githubEnv, "utf8") };
+		};
+		const committed = readFileSync(join(REPO_ROOT, "deploy/target.env"), "utf8");
+		const ok = runIn(committed);
+		expect(ok.out.status, ok.out.stderr).toBe(0);
+		const want = committed.split("\n").filter((l) => /^ODYSSEY_/.test(l));
+		const host = want[0]?.replace(/^.*@/, "");
+		expect(want).toHaveLength(3);
+		expect(ok.written.split("\n").filter((l) => l !== "")).toEqual([...want, `ODYSSEY_SSH_HOST=${host}`]);
+		// A file in the same shape, other values: nothing is read from anywhere else.
+		const other = runIn(
+			"# c\nODYSSEY_SSH_TARGET=deploy@203.0.113.7\r\nODYSSEY_PUBLIC_ORIGIN=https://o.example.org\nODYSSEY_WEB_ROOT=/srv/o\n",
+		);
+		expect(other.out.status, other.out.stderr).toBe(0);
+		expect(other.written).toContain("ODYSSEY_SSH_HOST=203.0.113.7\n");
+
+		const O = "ODYSSEY_PUBLIC_ORIGIN";
+		const noOrigin = committed.replace(/^ODYSSEY_PUBLIC_ORIGIN=.*\n/m, "");
+		const bad = [
+			["a missing origin", noOrigin, O],
+			["a malformed origin", committed.replace(/^(ODYSSEY_PUBLIC_ORIGIN=.*)$/m, "$1/x"), O],
+			["a duplicated key", `${committed}ODYSSEY_WEB_ROOT=/srv/b\n`, "ODYSSEY_WEB_ROOT"],
+			["a line that is not KEY=value", `${committed}export X=1\n`, "export X=1"],
+		] as const;
+		for (const [name, content, mention] of bad) {
+			const r = runIn(content);
+			expect(r.out.status, name).not.toBe(0);
+			expect(r.out.stdout + r.out.stderr, name).toContain(mention);
+			expect(r.written, name).toBe("");
+		}
 	});
 
 	it("shares deploy-prod's concurrency group, so it never reads while a cache transfer runs", () => {

@@ -22,6 +22,9 @@ export interface ApnsPushConfiguration {
 	topics: { preview: string; production: string };
 }
 
+const APNS_BUNDLE_ID_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/;
+const APNS_TOPIC_MAX_LENGTH = 155;
+
 // APNs credentials stay server-side. Returning undefined when the complete group is absent keeps
 // the music API usable before native push is configured; a partial group is an operator error.
 export function readApnsPushConfiguration(): ApnsPushConfiguration | undefined {
@@ -41,8 +44,18 @@ export function readApnsPushConfiguration(): ApnsPushConfiguration | undefined {
 	if (!privateKeyPath.startsWith("/") || /[\r\n]/.test(privateKeyPath)) {
 		throw new Error("APNS_PRIVATE_KEY_PATH must be an absolute single-line path");
 	}
-	if (preview !== "com.dropcliffs.track1.preview" || production !== "com.dropcliffs.track1") {
-		throw new Error("APNs topics do not match the verified track1 bundle identifiers");
+	// 2026-11-30 (TRA-871): the bundle id used to be hard-coded here, so renaming the app would have
+	// required a coordinated server deployment. We now check shape only: production is a reverse-DNS
+	// id (APNs topics cap at 155 characters) and preview is exactly production + ".preview". That
+	// still catches swapped or inconsistent topics, but a consistent wrong id is no longer detected
+	// here; APNs rejects it at send time.
+	if (production.length > APNS_TOPIC_MAX_LENGTH || !APNS_BUNDLE_ID_PATTERN.test(production)) {
+		throw new Error(
+			"APNS_TOPIC_PRODUCTION must be a reverse-DNS bundle identifier of at most 155 characters",
+		);
+	}
+	if (preview !== `${production}.preview`) {
+		throw new Error('APNS_TOPIC_PREVIEW must equal APNS_TOPIC_PRODUCTION followed by ".preview"');
 	}
 	return {
 		keyId,

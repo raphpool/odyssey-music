@@ -115,7 +115,6 @@ async function startServer(name: string, extraEnv: Record<string, string>): Prom
 			PORT: String(port),
 			ODYSSEY_CACHE_DIR: cacheDir,
 			MOBILE_STATE_DIR: join(directory, name, "mobile-state"),
-			STREAM_CACHE_DIR: join(directory, name, "stream-cache"),
 			GEMINI_API_KEY: "test-gemini-key",
 			TAVILY_API_KEY: "test-tavily-key",
 			FIRECRAWL_API_KEY: "test-firecrawl-key",
