@@ -111,12 +111,7 @@ function newServer(): Server {
 
 function result(server: Server, r: ReturnType<typeof spawnSync>) {
 	const log = existsSync(server.calls) ? readFileSync(server.calls, "utf8").trim() : "";
-	return {
-		status: r.status,
-		stdout: String(r.stdout),
-		stderr: String(r.stderr),
-		calls: log ? log.split("\n") : [],
-	};
+	return { status: r.status, stderr: String(r.stderr), calls: log ? log.split("\n") : [] };
 }
 
 function baseEnv(server: Server): Record<string, string> {
@@ -151,14 +146,8 @@ function runRemote(server: Server, env: Record<string, string> = {}) {
 
 const read = (server: Server, path: string) => readFileSync(join(server.root, path), "utf8");
 const mode = (server: Server, path: string) => statSync(join(server.root, path)).mode & 0o777;
-const exists = (server: Server, path: string) => {
-	try {
-		lstatSync(join(server.root, path));
-		return true;
-	} catch {
-		return false;
-	}
-};
+const exists = (server: Server, path: string) =>
+	lstatSync(join(server.root, path), { throwIfNoEntry: false }) !== undefined;
 
 const CERTBOT = `certbot certonly --webroot -w /var/www/letsencrypt -d ${DOMAIN} -m ${EMAIL} --agree-tos --non-interactive --deploy-hook systemctl\\ reload\\ nginx`;
 const FIRST_RUN = [
@@ -242,6 +231,12 @@ describe("provision-server.sh remote block", () => {
 		expect(exists(server, SITE)).toBe(false);
 		expect(exists(server, `${ENABLED}/odyssey`)).toBe(false);
 		expect(readlinkSync(join(server.root, ENABLED, "default"))).toBe("/etc/nginx/sites-available/default");
+		// A template that cannot be rendered stops the block before anything in nginx moves.
+		const fresh = newServer();
+		const broken = runRemote(fresh, { BOOTSTRAP_SITE_B64: "!not base64!" });
+		expect(broken.status).not.toBe(0);
+		expect(broken.calls).toEqual(["cloud-init status --wait"]);
+		expect(readlinkSync(join(fresh.root, ENABLED, "default"))).toBe("/etc/nginx/sites-available/default");
 	});
 
 	it("exits 2 before any change when there is no certificate yet and no TLS_EMAIL", () => {
@@ -333,10 +328,12 @@ describe("provision-server.sh lock-out guard and local part", () => {
 		expect(r.calls.at(-1)).toMatch(new RegExp(`^curl .*https://${DOMAIN.replaceAll(".", "\\.")}/$`));
 	});
 
-	it("passes --tls-staging on to certbot", () => {
+	it("passes --tls-staging on to certbot, and lets the smoke test accept the untrusted staging certificate", () => {
 		const r = runScript(TWO_KEYS, { AGENT_KEYS: RAPHAEL }, ["--tls-staging"]);
 		expect(r.status, r.stderr).toBe(0);
 		expect(r.calls.filter((c) => c.startsWith("certbot"))).toEqual([`${CERTBOT} --staging (bootstrap site)`]);
+		expect(r.calls.at(-1)).toContain(" --insecure ");
+		expect(runScript(TWO_KEYS, { AGENT_KEYS: RAPHAEL }).calls.at(-1)).not.toContain("--insecure");
 	});
 
 	it("fails when the site does not answer 302", () => {
@@ -345,23 +342,21 @@ describe("provision-server.sh lock-out guard and local part", () => {
 		expect(r.stderr).toContain("404");
 	});
 
+	const badTarget = () => {
+		const file = join(tmp("provision-target-"), "target.env");
+		writeFileSync(file, "ODYSSEY_SSH_TARGET=root@a.example\n");
+		return file;
+	};
 	it.each([
-		["a line that is not a public key", { keys: `${RAPHAEL}\nnot a key\n` }, "line 2"],
-		["an unknown argument", { args: ["--staging"] }, "Usage"],
-		[
-			"a target file without ODYSSEY_PUBLIC_ORIGIN",
-			{ target: "ODYSSEY_SSH_TARGET=root@a.example\n" },
-			"ODYSSEY_PUBLIC_ORIGIN",
-		],
-		["a malformed TLS_EMAIL", { email: "ops example.org" }, "TLS_EMAIL"],
-	])("exits 2 before any ssh on %s", (_case, opts, mention) => {
-		const env: Record<string, string> = { AGENT_KEYS: RAPHAEL };
-		if ("target" in opts) {
-			env.ODYSSEY_TARGET_FILE = join(tmp("provision-target-"), "target.env");
-			writeFileSync(env.ODYSSEY_TARGET_FILE, opts.target);
-		}
-		if ("email" in opts) env.TLS_EMAIL = opts.email;
-		const r = runScript("keys" in opts ? opts.keys : TWO_KEYS, env, "args" in opts ? opts.args : []);
+		["a line that is not a public key", `${RAPHAEL}\nnot a key\n`, {}, [], "line 2"],
+		["a CRLF line, which sshd would not read", `${RAPHAEL}\r\n`, {}, [], "CRLF"],
+		["an unknown argument", TWO_KEYS, {}, ["--staging"], "Usage"],
+		["a target without ODYSSEY_PUBLIC_ORIGIN", TWO_KEYS, { ODYSSEY_TARGET_FILE: badTarget }, [], "ORIGIN"],
+		["a web root with '..'", TWO_KEYS, { TARGET: () => "/srv/../root" }, [], "'..'"],
+		["a malformed TLS_EMAIL", TWO_KEYS, { TLS_EMAIL: () => "ops example.org" }, [], "TLS_EMAIL"],
+	])("exits 2 before any ssh on %s", (_case, keys, env: Record<string, () => string>, args, mention) => {
+		const values = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v()]));
+		const r = runScript(keys, { AGENT_KEYS: RAPHAEL, ...values }, args);
 		expect(r.status).toBe(2);
 		expect(r.stderr).toContain(mention);
 		expect(noSsh(r.calls)).toBe(true);

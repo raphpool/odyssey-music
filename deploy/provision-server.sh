@@ -1,24 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Service layer of the Odyssey web server (TRA-878): state directories, /root/.ssh/authorized_keys, the nginx
-# site rendered from deploy/nginx/*.conf.tmpl and its Let's Encrypt certificate. The OS layer (packages, firewall)
-# is deploy/server/cloud-init.yaml; the service itself is deploy/deploy-server.sh, which never touches nginx or
-# certificates. Run it from a machine whose ssh agent holds a key of deploy/server/authorized_keys; replaying it
-# changes nothing.
-#
-# Usage:
-#   bash deploy/provision-server.sh [--tls-staging]
-# Env:
-#   ODYSSEY_TARGET_FILE  target file (default deploy/target.env); before the switch: deploy/target.next.env
-#   SERVER               ssh destination, overrides the target file
-#   TLS_EMAIL            Let's Encrypt account address, needed for the first certificate only
-# Exits 2 before any change when a target key is missing, when no key of deploy/server/authorized_keys is loaded
-# in the ssh agent (lock-out guard), or when there is no certificate yet and no TLS_EMAIL. The last one can only
-# be known on the server: it is the first check of the remote block, and ssh returns its status.
-#
-# --tls-staging asks the Let's Encrypt staging CA (no rate limit, untrusted certificate): the smoke test then
-# skips certificate verification. A later run without it keeps that certificate, because one exists; to replace
-# it, run `certbot delete --cert-name <domain>` on the server, then this script again.
+# Service layer of the Odyssey web server (TRA-878): state directories, /root/.ssh/authorized_keys, the nginx site
+# rendered from deploy/nginx/*.conf.tmpl and its Let's Encrypt certificate. OS layer: deploy/server/cloud-init.yaml;
+# the service: deploy/deploy-server.sh, which never touches nginx or certificates. Replaying it changes nothing.
+# Usage: bash deploy/provision-server.sh [--tls-staging]
+# Env: ODYSSEY_TARGET_FILE (default deploy/target.env; before the switch deploy/target.next.env), SERVER (override),
+#      TLS_EMAIL (Let's Encrypt account address, first certificate only).
+# Exits 2 before any change on a missing target key, when no key of deploy/server/authorized_keys is in the ssh agent
+# (lock-out guard), or with no certificate yet and no TLS_EMAIL: that one is only known on the server, so it is the
+# first check of the remote block, whose status ssh returns.
+# --tls-staging uses the staging CA (untrusted: the smoke test skips verification). A later run without it keeps that
+# certificate; replace it with `certbot delete --cert-name <domain>` on the server, then run this again.
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$REPO_ROOT/deploy/target.sh"
@@ -43,8 +35,8 @@ if [[ ! "$ODYSSEY_DOMAIN" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]]; then
 	echo "ERROR: '$PUBLIC_ORIGIN' does not give a host name for nginx and certbot" >&2
 	exit 2
 fi
-if [[ ! "$WEB_ROOT" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
-	echo "ERROR: web root '$WEB_ROOT' is not an absolute path" >&2
+if [[ ! "$WEB_ROOT" =~ ^/[A-Za-z0-9._/-]+$ || "$WEB_ROOT/" == */../* ]]; then
+	echo "ERROR: web root '$WEB_ROOT' is not an absolute path without '..'" >&2
 	exit 2
 fi
 TLS_EMAIL="${TLS_EMAIL:-}"
@@ -76,10 +68,12 @@ file_blobs=$'\n'
 line_number=0
 while IFS= read -r line || [[ -n "$line" ]]; do
 	line_number=$((line_number + 1))
-	line="${line%$'\r'}"
-	if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
-		continue
+	# The bytes are written as they are: sshd would not read a key whose line ends in a carriage return.
+	if [[ "$line" == *$'\r'* ]]; then
+		echo "ERROR: $KEYS_FILE line $line_number ends in CRLF: save the file with LF line ends" >&2
+		exit 2
 	fi
+	if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then continue; fi
 	if ! blob="$(key_blob "$line")"; then
 		echo "ERROR: $KEYS_FILE line $line_number is not a public key line" >&2
 		exit 2
@@ -156,7 +150,10 @@ install -d -m 0700 "$FS_ROOT/var/lib/track1-mobile"
 install -d -m 0700 "$FS_ROOT/root/.ssh"
 # Written beside the target and renamed over it: a half-written file is never the one sshd reads.
 keys_tmp="$(mktemp "$FS_ROOT/root/.ssh/authorized_keys.XXXXXX")"
-printf '%s' "$AUTHORIZED_KEYS_B64" | base64 -d >"$keys_tmp"
+printf '%s' "$AUTHORIZED_KEYS_B64" | base64 -d >"$keys_tmp" || {
+	rm -f "$keys_tmp"
+	exit 1
+}
 chmod 600 "$keys_tmp"
 mv -f "$keys_tmp" "$FS_ROOT/root/.ssh/authorized_keys"
 
@@ -167,17 +164,12 @@ ENABLED="$FS_ROOT/etc/nginx/sites-enabled"
 # reload (the certbot deploy hook included) must never meet a broken configuration.
 install_site() {
 	local backup had_link=0
-	backup="$(mktemp -d)"
-	if [[ -e "$FS_ROOT$SITE" ]]; then
-		cp -p "$FS_ROOT$SITE" "$backup/site"
-	fi
-	if [[ -L "$ENABLED/odyssey" ]]; then
-		had_link=1
-	fi
-	if [[ -e "$ENABLED/default" || -L "$ENABLED/default" ]]; then
-		mv "$ENABLED/default" "$backup/default"
-	fi
+	# Rendered before anything moves, so a failing envsubst or base64 leaves nginx untouched.
 	printf '%s' "$1" | base64 -d | envsubst '${ODYSSEY_DOMAIN} ${ODYSSEY_WEB_ROOT}' >"$FS_ROOT$SITE.new"
+	backup="$(mktemp -d)"
+	if [[ -e "$FS_ROOT$SITE" ]]; then cp -p "$FS_ROOT$SITE" "$backup/site"; fi
+	if [[ -L "$ENABLED/odyssey" ]]; then had_link=1; fi
+	if [[ -e "$ENABLED/default" || -L "$ENABLED/default" ]]; then mv "$ENABLED/default" "$backup/default"; fi
 	mv -f "$FS_ROOT$SITE.new" "$FS_ROOT$SITE"
 	ln -sfn "$SITE" "$ENABLED/odyssey"
 	if ! nginx -t; then
@@ -186,12 +178,8 @@ install_site() {
 		else
 			rm -f "$FS_ROOT$SITE"
 		fi
-		if [[ $had_link -eq 0 ]]; then
-			rm -f "$ENABLED/odyssey"
-		fi
-		if [[ -e "$backup/default" || -L "$backup/default" ]]; then
-			mv "$backup/default" "$ENABLED/default"
-		fi
+		if [[ $had_link -eq 0 ]]; then rm -f "$ENABLED/odyssey"; fi
+		if [[ -e "$backup/default" || -L "$backup/default" ]]; then mv "$backup/default" "$ENABLED/default"; fi
 		rm -rf "$backup"
 		echo "ERROR: nginx -t refused the new site; the previous configuration is back, nginx was not reloaded" >&2
 		exit 1
@@ -209,9 +197,7 @@ if [[ ! -f "$FS_ROOT$CERT" ]]; then
 	# renewal configuration, so the certbot.timer of the package reloads nginx after each renewal.
 	certbot_args=(certonly --webroot -w /var/www/letsencrypt -d "$ODYSSEY_DOMAIN" -m "$TLS_EMAIL"
 		--agree-tos --non-interactive --deploy-hook "systemctl reload nginx")
-	if [[ "${TLS_STAGING:-0}" == 1 ]]; then
-		certbot_args+=(--staging)
-	fi
+	if [[ "${TLS_STAGING:-0}" == 1 ]]; then certbot_args+=(--staging); fi
 	certbot "${certbot_args[@]}" </dev/null
 fi
 echo "  -> final site"
@@ -222,9 +208,7 @@ REMOTE
 # / answers 302 to the page only once the final site serves the certificate.
 echo "==> Smoke test https://$ODYSSEY_DOMAIN/"
 insecure=()
-if [[ $TLS_STAGING -eq 1 ]]; then
-	insecure=(--insecure)
-fi
+if [[ $TLS_STAGING -eq 1 ]]; then insecure=(--insecure); fi
 code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 ${insecure[@]+"${insecure[@]}"} "https://$ODYSSEY_DOMAIN/")" ||
 	true
 if [[ "$code" != 302 ]]; then
