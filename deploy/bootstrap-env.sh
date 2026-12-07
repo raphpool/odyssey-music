@@ -73,7 +73,11 @@ for key in "${REQUIRED[@]}"; do
 	[[ -n "${!ref:-}" ]] || die 2 "$key is missing or empty in $ENV_FILE"
 	content+="$key=${!ref}"$'\n'
 done
-content+="ODYSSEY_CACHE_DIR=/opt/odyssey-music/cache"$'\n'"PORT=18792"$'\n'
+# One constant per line: test/nginx-template.test.ts (TRA-877) pins this `PORT=` line to nginx's proxy_pass and
+# deploy-server.sh's health check (2026-12-07: written on one line with the cache dir, the pin found no PORT).
+content+="ODYSSEY_CACHE_DIR=/opt/odyssey-music/cache
+PORT=18792
+"
 for key in "${OPTIONAL[@]}"; do
 	ref="DOTENV_$key"
 	if [[ -n "${!ref:-}" ]]; then
