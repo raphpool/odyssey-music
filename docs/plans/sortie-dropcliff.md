@@ -336,9 +336,20 @@ l'ancienne prod, lus par son API publique, sans aucun accès SSH et sans le nouv
 nouveau serveur sert l'API et la page sur `track1.ciree.studio` avec ces nœuds, des secrets reconstruits et un
 état mobile vide. L'ancien continue de servir les builds existants, sans nous.
 
-- [ ] TRA-906 3.1 [P] Écrire `scripts/pull-public-nodes.ts` : rapatrier les nœuds de prod par l'API publique — tier/2, 3 pts (aucune dépendance : `deploy/target.env` est sur `main`)
-- [ ] TRA-816 3.2 (existant, In Progress, réécrit en tâche données) Ramener dans le dépôt les nœuds créés en prod, par l'API publique — tier/2, 1 pt (après 3.1) ; TRA-817 en dépend et reste hors de ce plan
-- [ ] TRA-886 3.3 Action de Raphael : amorcer les secrets et premier déploiement sur le nouveau serveur — 2 h (après 2.4, 2.6, 3.2, 1.7, 1.8)
+**Décision de Raphael du 2026-12-07 : les fiches de prod sont recréées à la demande, pas importées.** L'aperçu
+réel de 3.1 (#778) a trouvé les 208 nœuds attendus (72 track, 69 project, 53 artist, 11 label, 3 genre, dont
+`track:idioteque--radiohead`), sans refus réseau. Mais ajoutés au dépôt, ils dépassent 32 plafonds de
+`data/integrity-thresholds.json` : réciprocités manquantes, 25 doublons de nom, slugs d'œuvre non qualifiés, nœuds
+sans artiste ni arête. L'ancien serveur les a créés avec le code du 2026-10-24, avant les règles d'intégrité.
+Relever les plafonds est exclu. Le nouveau serveur démarre donc avec les nœuds du dépôt tels quels ; une fiche
+absente est régénérée par le code actuel quand on l'ouvre, conforme aux règles et traduite dès l'écriture
+(TRA-809). TRA-816 (3.2), TRA-907 (5.1) et TRA-817 sont annulés ; `scripts/pull-public-nodes.ts` reste sur `main`
+pour un éventuel import ciblé. *Rejeté* : régénérer les 208 fiches en lot (≈ 400 crédits Firecrawl et une PR de
+données), puisque rien ne les exige dès le premier jour.
+
+- [x] TRA-906 3.1 [P] Écrire `scripts/pull-public-nodes.ts` : rapatrier les nœuds de prod par l'API publique — tier/2, 3 pts (mergé le 2026-12-07, #778)
+- ~~TRA-816 3.2 Ramener dans le dépôt les nœuds créés en prod, par l'API publique~~ — **annulé le 2026-12-07** (décision ci-dessus) ; TRA-817 annulé avec lui
+- [ ] TRA-886 3.3 Action de Raphael : amorcer les secrets et premier déploiement sur le nouveau serveur — 2 h (après 2.4, 2.6, 1.7, 1.8)
 
 Supprimées le 2026-12-01, sans objet faute d'accès à l'ancien serveur (D-R4, D5) : TRA-882 (ex-3.2,
 `migrate-state.sh` inventaire), TRA-883 (ex-3.3, `--apply`), TRA-884 (ex-3.4, `migrate-state.yml`) ; TRA-885
@@ -364,7 +375,7 @@ dans le dépôt et sur le nouveau serveur, le dépôt ne nomme plus l'ancien ser
 de redirection 308 ni de fenêtre de recouvrement : l'app n'est que sur TestFlight et les testeurs installent la
 nouvelle build (4.3, 6.3) ; l'ami coupe et nettoie à son rythme, et rien de notre côté n'en dépend.
 
-- [ ] TRA-907 5.1 Dernier passage du rapatriement public, puis union vers le nouveau serveur — tier/2, 1 pt (après 3.2, 4.1, 4.3)
+- ~~TRA-907 5.1 Dernier passage du rapatriement public, puis union vers le nouveau serveur~~ — **annulé le 2026-12-07** : rien n'est importé de la prod (décision en tête de la Partie 3)
 - [ ] TRA-892 5.2 Action facultative de Raphael : prévenir l'ami que Track1 quitte son serveur — 30 min (après 5.1)
 - [ ] TRA-895 5.3 Action facultative de Raphael : laisser l'ami couper et nettoyer à son rythme — 15 min (après 5.2 ; ne bloque rien)
 - [ ] TRA-896 5.4 Écrire l'ADR de sortie et verrouiller l'absence de l'ancien serveur dans le dépôt — tier/2, 1 pt (après 5.1)
