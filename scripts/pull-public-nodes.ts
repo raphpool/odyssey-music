@@ -9,12 +9,13 @@
  * Usage: pull-public-nodes.ts [--apply] [--out-dir <dir>] [--limit <n>] [--delay-ms <ms>]
  *   env: ODYSSEY_TARGET_FILE (default deploy/target.env), REPO_CACHE_DIR (default cache)
  * Exit: 0 validation passed (refused slugs are listed, they do not fail the run); 1 the validator failed,
- *   or a copy met an existing file; 2 usage, target file or data.json error, before any node request.
+ *   or a copy failed (an existing file is never overwritten); 2 usage, target file, out-dir or data.json
+ *   error, before any node request.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -34,6 +35,7 @@ export interface PullPublicReport {
 	tombstoned: string[];
 	validation: "passed" | "failed";
 	copied: string[];
+	stopped?: RefusedSlug; // the copy that ended --apply early, and why
 }
 export type PullPublicDeps = { fetch: typeof fetch; sleep(ms: number): Promise<void> };
 type Options = { origin: string; repoCacheDir: string; outDir: string; apply: boolean; limit?: number };
@@ -41,6 +43,7 @@ type PullPublicOptions = Options & { delayMs: number; timeoutMs: number };
 type Got = { ok: true; body: Buffer } | { ok: false; reason: string };
 
 const MAX_LIST_BYTES = 64 * 1024 * 1024;
+const REDIRECTED = "redirected or answered from another origin";
 const ids = z.array(z.object({ id: z.string() }));
 const listSchema = z.object({ nodes: ids, quarantine: ids.optional() });
 const envelopeSchema = z.object({ source: z.string(), node: z.object({ slug: z.string() }) });
@@ -79,13 +82,18 @@ async function get(url: string, max: number, o: PullPublicOptions, deps: PullPub
 			// fetch refuses a redirect itself; this also holds if something in between followed one.
 			if (res.redirected || !URL.canParse(res.url) || new URL(res.url).origin !== o.origin) {
 				await res.body?.cancel();
-				return { ok: false, reason: "redirected or answered from another origin" };
+				return { ok: false, reason: REDIRECTED };
 			}
 			if (res.status === 200) return await readCapped(res, max);
 			await res.body?.cancel();
 			reason = res.status === 404 ? "not cached" : `http ${res.status}`;
 			if (res.status < 500) break;
 		} catch (e) {
+			// Node's fetch refuses a redirect as "fetch failed", cause "unexpected redirect" (seen 2026-12-07,
+			// review of TRA-906): it is final, not a network error to retry.
+			if (e instanceof TypeError && e.cause instanceof Error && e.cause.message === "unexpected redirect") {
+				return { ok: false, reason: REDIRECTED };
+			}
 			const timedOut = e instanceof Error && e.name === "TimeoutError";
 			reason = timedOut ? "timeout" : `network error: ${e instanceof Error ? e.message : String(e)}`;
 		}
@@ -144,7 +152,9 @@ export async function pullPublicNodes(
 	const pulled = join(opts.outDir, "pulled");
 	await mkdir(opts.outDir, { recursive: true });
 	// Not recursive: a used out-dir would have its stale files validated, and copied, as this run's.
-	await mkdir(pulled);
+	await mkdir(pulled).catch((e: NodeJS.ErrnoException) => {
+		throw e.code === "EEXIST" ? new Error(`${pulled} already exists: use a fresh --out-dir`) : e;
+	});
 	await mkdir(join(pulled, "nodes"));
 	const list = await get(`${opts.origin}/api/odyssey/data.json`, MAX_LIST_BYTES, opts, deps);
 	const parsed = list.ok ? listSchema.safeParse(parseJson(list.body)) : null;
@@ -204,13 +214,16 @@ export async function pullPublicNodes(
 	if (opts.apply && passed && balances(r)) {
 		for (const slug of r.new) {
 			const dest = join(opts.repoCacheDir, nodePath(slug));
-			await mkdir(dirname(dest), { recursive: true });
 			try {
+				await mkdir(dirname(dest), { recursive: true });
 				// "wx": a file that appeared since the selection is someone else's, never overwritten.
 				await writeFile(dest, await readFile(join(pulled, nodePath(slug))), { flag: "wx", mode: 0o644 });
 			} catch (e) {
-				if ((e as NodeJS.ErrnoException).code === "EEXIST") break;
-				throw e;
+				// Any failure stops the copy, and report.json still says what was copied (review, 2026-12-07).
+				const code = (e as NodeJS.ErrnoException).code;
+				const reason = code === "EEXIST" ? "already exists in the repo cache, not overwritten" : String(e);
+				r.stopped = { slug, reason };
+				break;
 			}
 			r.copied.push(slug);
 		}
@@ -252,6 +265,12 @@ export async function main(argv: readonly string[]): Promise<number> {
 	}
 	const { apply, outDir = await mkdtemp(join(tmpdir(), "pull-public-nodes-")), ...rest } = flags;
 	const repoCacheDir = process.env.REPO_CACHE_DIR ?? fromRepo("cache");
+	// The reports and pulled/ must never land among the committed nodes (as audit-cache.ts's --json).
+	const rel = relative(resolve(repoCacheDir), resolve(outDir));
+	if (rel === "" || !(rel.startsWith("..") || isAbsolute(rel))) {
+		process.stderr.write(`error: --out-dir ${outDir} is inside the repo cache ${repoCacheDir}\n`);
+		return 2;
+	}
 	const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 	let r: PullPublicReport;
 	try {
@@ -279,10 +298,8 @@ export async function main(argv: readonly string[]): Promise<number> {
 	console.log(
 		`changed ${r.changed.length}, validation ${r.validation}, copied ${r.copied.length}, report ${join(outDir, "report.json")}`,
 	);
-	const stopped = apply && r.validation === "passed" && r.copied.length < r.new.length;
-	if (stopped)
-		console.log(`stopped: ${r.new[r.copied.length]} already exists in the repo cache, not overwritten`);
-	return r.validation === "passed" && balances(r) && !stopped ? 0 : 1;
+	if (r.stopped) console.log(`stopped: ${r.stopped.slug}: ${r.stopped.reason}`);
+	return r.validation === "passed" && balances(r) && !r.stopped ? 0 : 1;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

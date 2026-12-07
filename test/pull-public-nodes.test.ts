@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { MAX_NODE_BYTES, nodePath } from "../scripts/ci/pull-cache-validate.js";
@@ -131,6 +131,28 @@ it("--apply never overwrites a file that appeared after validation, and exits 1"
 	expect([readFileSync(dest, "utf8"), existsSync(join(f.repo, nodePath(a)))]).toEqual(["theirs", false]);
 });
 
+it("--apply stops at any copy error and still writes report.json with what was copied", async () => {
+	const f = fixture();
+	const source = join(f.out, "pulled", nodePath(b)); // b is copied first
+	const onLog = (line: unknown) => line === "validation: OK" && rmSync(source);
+	expect(await runMain(f, ["--apply"], twoNew(), onLog)).toBe(1);
+	const r = JSON.parse(readFileSync(join(f.out, "report.json"), "utf8")) as PullPublicReport;
+	expect(r).toMatchObject({ copied: [], stopped: { slug: b, reason: expect.stringContaining("ENOENT") } });
+	expect([existsSync(join(f.repo, nodePath(a))), existsSync(join(f.repo, nodePath(b)))]).toEqual([
+		false,
+		false,
+	]);
+});
+
+it("a used out-dir is refused, with a hint, before any node request", async () => {
+	const f = fixture();
+	await pull(f, twoNew());
+	const s = twoNew();
+	const again = pullPublicNodes({ ...BASE, repoCacheDir: f.repo, outDir: f.out }, s.deps);
+	await expect(again).rejects.toThrow("already exists: use a fresh --out-dir");
+	expect(s.log).toEqual([]);
+});
+
 it.each([
 	[["--origin", ORIGIN], undefined],
 	[["--bogus"], undefined],
@@ -141,6 +163,14 @@ it.each([
 	const s = twoNew();
 	expect(await runMain(fixture(target), argv, s)).toBe(2);
 	expect(s.log).toEqual([]);
+});
+
+it.each(["", "nodes/x"])("--out-dir <repo cache>/%j: exit 2, nothing written in the cache", async (sub) => {
+	const f = fixture();
+	const before = snapshot(f.repo);
+	const s = twoNew();
+	expect(await runMain(f, ["--out-dir", join(f.repo, sub)], s)).toBe(2);
+	expect([s.log, snapshot(f.repo)]).toEqual([[], before]);
 });
 
 it("refuses each bad answer with its reason, never puts an invalid id in a URL, and carries on", async () => {
@@ -154,6 +184,12 @@ it("refuses each bad answer with its reason, never puts an invalid id in a URL, 
 		["other", ok(env(a)), "node.slug is not the slug asked"],
 		["moved", () => reply(env(a), `https://evil.example/x`), "redirected or answered from another origin"],
 		["redirected", (u) => reply(env(a), u, 200, true), "redirected or answered from another origin"],
+		// What Node's fetch does with redirect: "error" on a 301: final, never retried.
+		[
+			"hop",
+			() => Promise.reject(new TypeError("fetch failed", { cause: new Error("unexpected redirect") })),
+			"redirected or answered from another origin",
+		],
 	];
 	const slugs = cases.map(([k]) => `track:${k}--x`);
 	const answers = Object.fromEntries(cases.map(([, answer], i) => [slugs[i], answer]));
@@ -163,6 +199,7 @@ it("refuses each bad answer with its reason, never puts an invalid id in a URL, 
 	expect(r.refused).toEqual([{ slug: "Track:Bad Slug", reason: "invalid slug" }, ...refused]);
 	expect([r.new, s.log.some((l) => l.includes("Bad"))]).toEqual([[a], false]);
 	expect(s.log.join(" ")).toContain(`${url("track:500--x")} sleep 2000 ${url("track:500--x")} sleep 7`);
+	expect(s.log.filter((l) => l === url("track:hop--x"))).toHaveLength(1);
 });
 
 it("a node the validator rejects fails the batch: exit 1, nothing copied even with --apply", async () => {
