@@ -15,11 +15,10 @@ import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { removeTmpDirsAfterEach, tmp } from "./helpers/pull-cache.js";
 
-// deploy/provision-server.sh (TRA-878) never reaches a server here. The remote block is extracted from the script
-// and run by bash behind fake nginx, certbot, systemctl, cloud-init and envsubst, every path under an injected
-// FS_ROOT (the model is PROC_ROOT/UNIT_FILE in test/scoped-slugs-deploy-flag.test.ts). The whole script runs
-// too, from a copy of deploy/ whose authorized_keys the test chooses, behind fake ssh-add, ssh and curl: the fake
-// ssh runs the command it receives with bash, so the remote block runs at the end of the real local part.
+// deploy/provision-server.sh (TRA-878) never reaches a server here. The remote block runs alone behind fake nginx,
+// certbot, systemctl, cloud-init and envsubst, under an injected FS_ROOT (model: PROC_ROOT in
+// test/scoped-slugs-deploy-flag.test.ts); the whole script runs from a copy of deploy/ behind fake ssh-add, curl and
+// ssh, which runs the command it receives, so the remote block follows the real local part.
 
 removeTmpDirsAfterEach();
 
@@ -69,10 +68,7 @@ touch "$FS_ROOT/etc/letsencrypt/live/$domain/fullchain.pem"`,
 	"cloud-init": `echo "cloud-init $*" >>"$CALLS"
 exit "\${CLOUD_INIT_RC:-0}"`,
 	// Substitutes only the variables named in its argument, like the real one; refuses any other list.
-	envsubst: `if [ "$#" -ne 1 ] || [ "$1" != '\${ODYSSEY_DOMAIN} \${ODYSSEY_WEB_ROOT}' ]; then
-	echo "envsubst: unexpected arguments: $*" >&2
-	exit 64
-fi
+	envsubst: `if [ "$#" -ne 1 ] || [ "$1" != '\${ODYSSEY_DOMAIN} \${ODYSSEY_WEB_ROOT}' ]; then echo "bad: $*" >&2; exit 64; fi
 text="$(cat; echo x)"
 text="\${text%x}"
 text="\${text//'\${ODYSSEY_DOMAIN}'/$ODYSSEY_DOMAIN}"
@@ -87,11 +83,7 @@ printf '%s\\n' "$AGENT_KEYS"`,
 printf '%s' "\${CURL_CODE:-302}"`,
 };
 
-interface Server {
-	root: string;
-	bin: string;
-	calls: string;
-}
+type Server = { root: string; bin: string; calls: string };
 
 // A fresh Ubuntu-like tree: nginx's two site directories with the package's `default` link, nothing else.
 function newServer(): Server {
@@ -290,7 +282,12 @@ function runScript(keys: string, env: Record<string, string> = {}, args: string[
 	const repo = repoCopy(keys);
 	const r = spawnSync("bash", [join(repo, "deploy/provision-server.sh"), ...args], {
 		encoding: "utf8",
-		env: { ...baseEnv(server), TLS_EMAIL: EMAIL, ...env },
+		env: {
+			...baseEnv(server),
+			TLS_EMAIL: EMAIL,
+			ODYSSEY_TARGET_FILE: join(repo, "deploy/target.env"),
+			...env,
+		},
 	});
 	return { ...result(server, r), server };
 }
@@ -328,9 +325,11 @@ describe("provision-server.sh lock-out guard and local part", () => {
 		expect(r.calls.at(-1)).toMatch(new RegExp(`^curl .*https://${DOMAIN.replaceAll(".", "\\.")}/$`));
 	});
 
-	it("passes --tls-staging on to certbot, and lets the smoke test accept the untrusted staging certificate", () => {
-		const r = runScript(TWO_KEYS, { AGENT_KEYS: RAPHAEL }, ["--tls-staging"]);
+	it("aims at deploy/target.env with --current-target; --tls-staging reaches certbot and relaxes the smoke", () => {
+		const args = ["--current-target", "--tls-staging"];
+		const r = runScript(TWO_KEYS, { AGENT_KEYS: RAPHAEL, ODYSSEY_TARGET_FILE: "" }, args);
 		expect(r.status, r.stderr).toBe(0);
+		expect(r.calls[0]).toBe(`ssh root@${DOMAIN}`);
 		expect(r.calls.filter((c) => c.startsWith("certbot"))).toEqual([`${CERTBOT} --staging (bootstrap site)`]);
 		expect(r.calls.at(-1)).toContain(" --insecure ");
 		expect(runScript(TWO_KEYS, { AGENT_KEYS: RAPHAEL }).calls.at(-1)).not.toContain("--insecure");
@@ -354,6 +353,8 @@ describe("provision-server.sh lock-out guard and local part", () => {
 		["a target without ODYSSEY_PUBLIC_ORIGIN", TWO_KEYS, { ODYSSEY_TARGET_FILE: badTarget }, [], "ORIGIN"],
 		["a web root with '..'", TWO_KEYS, { TARGET: () => "/srv/../root" }, [], "'..'"],
 		["a malformed TLS_EMAIL", TWO_KEYS, { TLS_EMAIL: () => "ops example.org" }, [], "TLS_EMAIL"],
+		// deploy/target.env names the production in service (review of PR #780, 2026-12-07).
+		["no target file, no --current-target", TWO_KEYS, { ODYSSEY_TARGET_FILE: () => "" }, [], "in service"],
 	])("exits 2 before any ssh on %s", (_case, keys, env: Record<string, () => string>, args, mention) => {
 		const values = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v()]));
 		const r = runScript(keys, { AGENT_KEYS: RAPHAEL, ...values }, args);

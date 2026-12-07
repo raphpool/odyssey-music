@@ -3,12 +3,12 @@ set -euo pipefail
 # Service layer of the Odyssey web server (TRA-878): state directories, /root/.ssh/authorized_keys, the nginx site
 # rendered from deploy/nginx/*.conf.tmpl and its Let's Encrypt certificate. OS layer: deploy/server/cloud-init.yaml;
 # the service: deploy/deploy-server.sh, which never touches nginx or certificates. Replaying it changes nothing.
-# Usage: bash deploy/provision-server.sh [--tls-staging]
-# Env: ODYSSEY_TARGET_FILE (default deploy/target.env; before the switch deploy/target.next.env), SERVER (override),
-#      TLS_EMAIL (Let's Encrypt account address, first certificate only).
-# Exits 2 before any change on a missing target key, when no key of deploy/server/authorized_keys is in the ssh agent
-# (lock-out guard), or with no certificate yet and no TLS_EMAIL: that one is only known on the server, so it is the
-# first check of the remote block, whose status ssh returns.
+# Usage: ODYSSEY_TARGET_FILE=deploy/target.next.env bash deploy/provision-server.sh [--tls-staging]
+#        bash deploy/provision-server.sh --current-target [--tls-staging]   # the host of deploy/target.env
+# Env: ODYSSEY_TARGET_FILE, SERVER/PUBLIC_ORIGIN/TARGET (overrides, see deploy/target.sh), TLS_EMAIL (Let's Encrypt
+#      account address, first certificate only).
+# Exits 2 before any change on a bad target, when no key of deploy/server/authorized_keys is in the ssh agent
+# (lock-out guard), or with no certificate and no TLS_EMAIL (first check of the remote block; ssh returns it).
 # --tls-staging uses the staging CA (untrusted: the smoke test skips verification). A later run without it keeps that
 # certificate; replace it with `certbot delete --cert-name <domain>` on the server, then run this again.
 
@@ -17,15 +17,25 @@ source "$REPO_ROOT/deploy/target.sh"
 LC_ALL=C # so the [a-z] ranges below never match by locale collation
 
 TLS_STAGING=0
+CURRENT_TARGET=0
 for arg in "$@"; do
 	case "$arg" in
 		--tls-staging) TLS_STAGING=1 ;;
+		--current-target) CURRENT_TARGET=1 ;;
 		*)
-			echo "Usage: bash deploy/provision-server.sh [--tls-staging] (unknown argument '$arg')" >&2
+			echo "Usage: bash deploy/provision-server.sh [--current-target] [--tls-staging] (unknown '$arg')" >&2
 			exit 2
 			;;
 	esac
 done
+# This script replaces authorized_keys and the whole nginx site of its target, and deploy/target.env names the
+# production in service: forgetting ODYSSEY_TARGET_FILE before the switch would have provisioned the old server and
+# dropped its keys (review of PR #780, 2026-12-07). Aiming at it takes an explicit flag, like --allow-non-main.
+if [[ -z "${ODYSSEY_TARGET_FILE:-}" && $CURRENT_TARGET -eq 0 ]]; then
+	echo "ERROR: no ODYSSEY_TARGET_FILE: this would provision deploy/target.env, the production in service." >&2
+	echo "       Set ODYSSEY_TARGET_FILE=deploy/target.next.env, or pass --current-target to mean that host." >&2
+	exit 2
+fi
 
 load_deploy_target # SERVER, PUBLIC_ORIGIN, WEB_ROOT; exits 2 naming the file and the key on a bad target
 # The templates need the bare host. A caller's PUBLIC_ORIGIN or TARGET bypasses target.sh, so check again:
@@ -87,10 +97,7 @@ fi
 agent_keys="$(ssh-add -L 2>/dev/null)" || agent_keys=""
 loaded=0
 while IFS= read -r line; do
-	if blob="$(key_blob "$line")" && [[ "$file_blobs" == *$'\n'"$blob"$'\n'* ]]; then
-		loaded=1
-		break
-	fi
+	if blob="$(key_blob "$line")" && [[ "$file_blobs" == *$'\n'"$blob"$'\n'* ]]; then loaded=1; break; fi
 done <<<"$agent_keys"
 if [[ $loaded -eq 0 ]]; then
 	echo "ERROR: none of the keys of $KEYS_FILE is loaded in your ssh agent (ssh-add -L)." >&2
@@ -116,14 +123,10 @@ echo "==> Provisioning $SERVER for https://$ODYSSEY_DOMAIN"
 ssh "$SERVER" "${remote_env}bash -s" <<'REMOTE'
 set -euo pipefail
 # bash -s reads this block from stdin: commands that could read stdin get </dev/null so they cannot swallow it.
-# FS_ROOT prefixes every path this block reads or writes. It is never set on the server;
-# test/provision-server.test.ts sets it to run the block in a temporary tree, with fake binaries first in PATH.
+# FS_ROOT prefixes every path below: never set on the server, set by test/provision-server.test.ts.
 FS_ROOT="${FS_ROOT:-}"
 for name in ODYSSEY_DOMAIN ODYSSEY_WEB_ROOT AUTHORIZED_KEYS_B64 BOOTSTRAP_SITE_B64 FINAL_SITE_B64; do
-	if [[ -z "${!name:-}" ]]; then
-		echo "ERROR: $name is empty" >&2
-		exit 2
-	fi
+	if [[ -z "${!name:-}" ]]; then echo "ERROR: $name is empty" >&2; exit 2; fi
 done
 CERT="/etc/letsencrypt/live/$ODYSSEY_DOMAIN/fullchain.pem"
 if [[ ! -f "$FS_ROOT$CERT" && -z "${TLS_EMAIL:-}" ]]; then
@@ -150,10 +153,7 @@ install -d -m 0700 "$FS_ROOT/var/lib/track1-mobile"
 install -d -m 0700 "$FS_ROOT/root/.ssh"
 # Written beside the target and renamed over it: a half-written file is never the one sshd reads.
 keys_tmp="$(mktemp "$FS_ROOT/root/.ssh/authorized_keys.XXXXXX")"
-printf '%s' "$AUTHORIZED_KEYS_B64" | base64 -d >"$keys_tmp" || {
-	rm -f "$keys_tmp"
-	exit 1
-}
+printf '%s' "$AUTHORIZED_KEYS_B64" | base64 -d >"$keys_tmp" || { rm -f "$keys_tmp"; exit 1; }
 chmod 600 "$keys_tmp"
 mv -f "$keys_tmp" "$FS_ROOT/root/.ssh/authorized_keys"
 
@@ -173,11 +173,7 @@ install_site() {
 	mv -f "$FS_ROOT$SITE.new" "$FS_ROOT$SITE"
 	ln -sfn "$SITE" "$ENABLED/odyssey"
 	if ! nginx -t; then
-		if [[ -e "$backup/site" ]]; then
-			mv -f "$backup/site" "$FS_ROOT$SITE"
-		else
-			rm -f "$FS_ROOT$SITE"
-		fi
+		if [[ -e "$backup/site" ]]; then mv -f "$backup/site" "$FS_ROOT$SITE"; else rm -f "$FS_ROOT$SITE"; fi
 		if [[ $had_link -eq 0 ]]; then rm -f "$ENABLED/odyssey"; fi
 		if [[ -e "$backup/default" || -L "$backup/default" ]]; then mv "$backup/default" "$ENABLED/default"; fi
 		rm -rf "$backup"
@@ -212,7 +208,7 @@ if [[ $TLS_STAGING -eq 1 ]]; then insecure=(--insecure); fi
 code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 ${insecure[@]+"${insecure[@]}"} "https://$ODYSSEY_DOMAIN/")" ||
 	true
 if [[ "$code" != 302 ]]; then
-	echo "ERROR: https://$ODYSSEY_DOMAIN/ answered '$code', expected 302" >&2
+	echo "ERROR: https://$ODYSSEY_DOMAIN/ answered '$code', expected 302 (000: no answer or untrusted certificate)" >&2
 	exit 1
 fi
 echo "==> Provisioning complete."
