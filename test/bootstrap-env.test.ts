@@ -49,7 +49,11 @@ const ENV = lines(
 	APNS[0] as string,
 );
 const EXPECTED = lines(...KEYS, ...CONSTANTS, ...APNS, UA);
-const WRITE = `umask 077; rm -f ${REMOTE}.tmp; cat > ${REMOTE}.tmp && mv -f ${REMOTE}.tmp ${REMOTE}`;
+// The fake `date` below prints STAMP: the replaced file is kept under this name (review of PR #777).
+const STAMP = "20261207T221500Z";
+const BACKUP = `${REMOTE}.${STAMP}.bak`;
+const WRITE = `umask 077; rm -f ${REMOTE}.tmp; cat > ${REMOTE}.tmp && { [ ! -f ${REMOTE} ] || { cp ${REMOTE} ${BACKUP} && echo '  -> previous file kept as ${BACKUP}'; }; } && mv -f ${REMOTE}.tmp ${REMOTE}`;
+const BACKUP_NAME = `odyssey-music.env.${STAMP}.bak`;
 
 interface Setup {
 	env?: string | null; // null: no .env at all
@@ -91,6 +95,7 @@ ${setup.sshExit === undefined ? "" : `exit ${setup.sshExit}`}
 shift
 exec bash -c "$(printf '%s' "$*" | sed "s#${REMOTE}#${remoteFile}#g")" < "${calls}/$n.stdin"`,
 	);
+	exe("date", `[ "$*" = "-u +%Y%m%dT%H%M%SZ" ] && echo ${STAMP}`);
 	exe(
 		"systemctl",
 		`echo "$*" >> "${calls}/systemctl.log"; [ "$1" != is-active ] || exit ${setup.active ? 0 : 3}
@@ -129,6 +134,19 @@ describe("deploy/bootstrap-env.sh: an existing remote file", () => {
 		expect(r.text()).toBe(EXPECTED);
 	});
 
+	// 2026-12-07, review of PR #777: --force is the only way to rotate a key on a provisioned server, and the
+	// APNS_* and EXPO_ACCESS_TOKEN keys live nowhere else; a replaced file without a copy lost them for good.
+	it("keeps the replaced file as a timestamped 600 copy and names it on stdout", () => {
+		const r = run({ remote: "OLD=1\nAPNS_TEAM_ID=fake-server-only-11\n", args: ["--force"] });
+		expect(r.status, r.stderr).toBe(0);
+		expect(readFileSync(join(r.remote, BACKUP_NAME), "utf8")).toBe(
+			"OLD=1\nAPNS_TEAM_ID=fake-server-only-11\n",
+		);
+		expect(statSync(join(r.remote, BACKUP_NAME)).mode & 0o777).toBe(0o600);
+		expect(r.stdout).toContain(BACKUP_NAME);
+		expect(r.stdout).not.toMatch(/fake/i);
+	});
+
 	it("writes nothing when the check itself fails (ssh exit 255)", () => {
 		const r = run({ sshExit: 255 });
 		expect(r.status).toBe(1);
@@ -143,6 +161,7 @@ describe("deploy/bootstrap-env.sh: content sent on stdin", () => {
 		expect(r.status, r.stderr).toBe(0);
 		expect(r.ssh.filter((c) => c.stdin !== "")).toEqual([{ args: [HOST, WRITE], stdin: EXPECTED }]);
 		expect(r.text()).toBe(EXPECTED);
+		expect(readdirSync(r.remote)).toEqual(["odyssey-music.env"]);
 	});
 
 	it("follows the allowlist order, whatever the order in .env", () => {
@@ -207,7 +226,8 @@ describe("deploy/bootstrap-env.sh: remote write and restart", () => {
 		});
 		expect(r.status, r.stderr).toBe(0);
 		expect(statSync(r.remoteFile).mode & 0o777).toBe(0o600);
-		expect(readdirSync(r.remote)).toEqual(["odyssey-music.env"]);
+		expect(readdirSync(r.remote).sort()).toEqual(["odyssey-music.env", BACKUP_NAME]);
+		expect(statSync(join(r.remote, BACKUP_NAME)).mode & 0o777).toBe(0o600);
 		expect(r.text()).toBe(EXPECTED);
 	});
 

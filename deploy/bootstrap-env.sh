@@ -91,7 +91,7 @@ done
 if [[ $FORCE -eq 0 ]]; then
 	status=0
 	ssh "$SERVER" "test -s $REMOTE_FILE" </dev/null || status=$?
-	[[ $status -ne 0 ]] || die 3 "$REMOTE_FILE exists on $SERVER; --force replaces it whole (keys not in .env are lost)"
+	[[ $status -ne 0 ]] || die 3 "$REMOTE_FILE exists on $SERVER; --force replaces it whole (keys not in .env are dropped, the previous file is kept as $REMOTE_FILE.<UTC time>.bak)"
 	[[ $status -eq 1 ]] || die 1 "could not check $REMOTE_FILE on $SERVER (ssh exit $status); nothing written"
 fi
 
@@ -99,8 +99,13 @@ echo "==> Writing $REMOTE_FILE on $SERVER: ${REQUIRED[*]} ODYSSEY_CACHE_DIR PORT
 # One command, the content on its stdin: no value on any command line. umask 077 creates the temporary file
 # in 0600 (rm -f first: a leftover would keep its own mode); mv swaps it in atomically, so the service never
 # reads a half-written file and a failed write leaves the previous one in place.
+# The replaced file is copied first, in 0600 under the same umask, to a timestamped name (2026-12-07, review of
+# PR #777): --force is the only way to rotate a key on a provisioned server, and keys such as APNS_* and
+# EXPO_ACCESS_TOKEN live nowhere else, so a replacement without a copy lost them for good. A fixed name would be
+# overwritten by the next --force run.
+backup="$REMOTE_FILE.$(date -u +%Y%m%dT%H%M%SZ).bak"
 printf '%s' "$content" | ssh "$SERVER" \
-	"umask 077; rm -f $REMOTE_FILE.tmp; cat > $REMOTE_FILE.tmp && mv -f $REMOTE_FILE.tmp $REMOTE_FILE" ||
+	"umask 077; rm -f $REMOTE_FILE.tmp; cat > $REMOTE_FILE.tmp && { [ ! -f $REMOTE_FILE ] || { cp $REMOTE_FILE $backup && echo '  -> previous file kept as $backup'; }; } && mv -f $REMOTE_FILE.tmp $REMOTE_FILE" ||
 	die 1 "writing $REMOTE_FILE on $SERVER failed; the previous file, if any, is unchanged"
 
 ssh "$SERVER" 'if systemctl is-active --quiet odyssey-server.service; then
