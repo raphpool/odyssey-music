@@ -3,7 +3,6 @@
 # Paste this file into "Cloud config" when creating the Hetzner server, with the admin SSH key selected: Hetzner
 # puts that key in /root/.ssh/authorized_keys, so no `users:` block here. nginx configuration, certificates, state
 # directories and the CI key are set up afterwards by provision-server.sh, not here.
-# Shape follows deploy/ci-runner/cloud-init.yaml.
 
 package_update: true
 package_upgrade: true
