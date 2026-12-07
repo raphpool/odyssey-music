@@ -1,0 +1,20 @@
+# Bootstrap site: plain HTTP, only there so certbot can obtain the first certificate.
+# The full site (odyssey.conf.tmpl) references that certificate and cannot load before it exists.
+# Rendered with: envsubst '${ODYSSEY_DOMAIN} ${ODYSSEY_WEB_ROOT}'
+# so that nginx variables are left untouched.
+# ODYSSEY_DOMAIN is not a key of deploy/target.env: it is ODYSSEY_PUBLIC_ORIGIN without "https://"
+# (target.sh only accepts ^https://[a-z0-9.-]+$, so what is left is a bare host), derived at render time
+# by deploy/provision-server.sh (TRA-878). envsubst renders an unset variable as an empty string without
+# failing, so the renderer must refuse an empty value before calling it.
+server {
+	listen 80;
+	server_name ${ODYSSEY_DOMAIN};
+
+	location ^~ /.well-known/acme-challenge/ {
+		root /var/www/letsencrypt;
+	}
+
+	location / {
+		return 404;
+	}
+}
