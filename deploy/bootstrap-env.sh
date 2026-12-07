@@ -33,8 +33,9 @@ FORCE=0
 ENV_FILE="$REPO_ROOT/.env"
 REMOTE_FILE=/etc/odyssey-music.env
 REQUIRED=(GEMINI_API_KEY TAVILY_API_KEY FIRECRAWL_API_KEY)
-# The optional keys the server reads (src/env.ts, src/config.ts, src/server.ts, src/flags.ts), written in this
-# order when .env sets them to a non-empty value. Nothing else in .env leaves this host: PORT and
+# The optional keys production sets (push, APNs, Expo, feature flags of src/env.ts, src/server.ts, src/flags.ts,
+# and MB_USER_AGENT of src/config.ts), written in this order when .env sets them to a non-empty value. Nothing else
+# in .env leaves this host: the other src/config.ts settings keep their code defaults in production, PORT and
 # ODYSSEY_CACHE_DIR are the production constants below, the release-slug flag lives in the systemd unit (TRA-509).
 OPTIONAL=(MOBILE_PUSH_ENABLED MOBILE_APNS_PUSH_ENABLED APNS_KEY_ID APNS_TEAM_ID APNS_PRIVATE_KEY_PATH
 	APNS_TOPIC_PREVIEW APNS_TOPIC_PRODUCTION EXPO_ACCESS_TOKEN ODYSSEY_ON_DEMAND_IMAGES ODYSSEY_PREVIEWS MB_USER_AGENT)
@@ -56,9 +57,10 @@ read_env_file() {
 		case " ${REQUIRED[*]} ${OPTIONAL[*]} " in *" $key "*) ;; *) continue ;; esac
 		[[ "$seen" != *" $key "* ]] || die 2 "$ENV_FILE:$n: $key is already set on an earlier line"
 		# systemd strips quotes, backslashes and edge spaces from an EnvironmentFile value while deploy-server.sh
-		# greps the raw line: refusing them keeps both readings identical.
-		case "$value" in *[\"\'\\[:cntrl:]]* | [[:space:]]* | *[[:space:]])
-			die 2 "$ENV_FILE:$n: $key: no quotes, backslashes, control characters or edge spaces (value not shown)" ;;
+		# greps the raw line: refusing them keeps both readings identical. An inline " # note" is refused too: the
+		# sourced .env of the old script dropped it, systemd keeps it in the value (2026-12-07, review of PR #777).
+		case "$value" in *[\"\'\\[:cntrl:]]* | [[:space:]]* | *[[:space:]] | *[[:space:]]#*)
+			die 2 "$ENV_FILE:$n: $key: no quotes, backslashes, control characters, edge spaces or inline comments (value not shown)" ;;
 		esac
 		seen+="$key "
 		printf -v "DOTENV_$key" '%s' "$value"
@@ -104,6 +106,6 @@ printf '%s' "$content" | ssh "$SERVER" \
 ssh "$SERVER" 'if systemctl is-active --quiet odyssey-server.service; then
   echo "  -> restarting odyssey-server.service to pick up new env"
   systemctl restart odyssey-server.service
-fi' </dev/null
+fi' </dev/null || die 1 "$REMOTE_FILE was written on $SERVER but restarting odyssey-server.service failed"
 
 echo "==> Bootstrap complete."

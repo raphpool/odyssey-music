@@ -56,6 +56,7 @@ interface Setup {
 	args?: string[];
 	remote?: string; // content of the remote file before the run
 	active?: boolean;
+	restartFails?: boolean;
 	sshExit?: number;
 	before?: (remoteDir: string) => void;
 }
@@ -92,7 +93,8 @@ exec bash -c "$(printf '%s' "$*" | sed "s#${REMOTE}#${remoteFile}#g")" < "${call
 	);
 	exe(
 		"systemctl",
-		`echo "$*" >> "${calls}/systemctl.log"; [ "$1" != is-active ] || exit ${setup.active ? 0 : 3}`,
+		`echo "$*" >> "${calls}/systemctl.log"; [ "$1" != is-active ] || exit ${setup.active ? 0 : 3}
+[ "$1" != restart ] || exit ${setup.restartFails ? 1 : 0}`,
 	);
 	const result = spawnSync("bash", [join(root, "deploy", "bootstrap-env.sh"), ...(setup.args ?? [])], {
 		encoding: "utf8",
@@ -176,6 +178,11 @@ describe("deploy/bootstrap-env.sh: content sent on stdin", () => {
 		["a missing TAVILY_API_KEY", "TAVILY_API_KEY", drop("TAVILY_API_KEY")],
 		["an empty FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY", ENV.replace(KEYS[2] as string, "FIRECRAWL_API_KEY=")],
 		["a quoted value", ":2: GEMINI_API_KEY", ENV.replace(KEYS[0] as string, 'GEMINI_API_KEY="fake-q-07"')],
+		[
+			"an inline comment",
+			":2: GEMINI_API_KEY",
+			ENV.replace(KEYS[0] as string, "GEMINI_API_KEY=fake-c-10 # fake note"),
+		],
 		["a duplicated key", "APNS_KEY_ID", `${ENV}APNS_KEY_ID=fake-dup-08\n`],
 		["a line that is not KEY=value", ":15:", `${ENV}export fake-line-09\n`],
 		["a missing .env", ".env", null],
@@ -214,6 +221,13 @@ describe("deploy/bootstrap-env.sh: remote write and restart", () => {
 		expect(r.status).toBe(1);
 		expect(r.text()).toBe("OLD=1\n");
 		expect(r.systemctl).toEqual([]);
+	});
+
+	it("says the file was written when the restart fails", () => {
+		const r = run({ active: true, restartFails: true });
+		expect(r.status).toBe(1);
+		expect(r.text()).toBe(EXPECTED);
+		expect(r.stderr).toContain("restarting odyssey-server.service failed");
 	});
 
 	it.each([
