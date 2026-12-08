@@ -8,6 +8,7 @@
 # failing, so the renderer must refuse an empty value before calling it.
 server {
 	listen 80;
+	listen [::]:80;
 	server_name ${ODYSSEY_DOMAIN};
 
 	location ^~ /.well-known/acme-challenge/ {

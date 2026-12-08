@@ -9,6 +9,7 @@
 # Cache headers, compression, HTTP/3 and rate limiting are deliberately absent: nginx defaults only.
 server {
 	listen 80;
+	listen [::]:80;
 	server_name ${ODYSSEY_DOMAIN};
 
 	# Kept on port 80 so certificate renewals keep working through the webroot.
@@ -23,6 +24,7 @@ server {
 
 server {
 	listen 443 ssl http2;
+	listen [::]:443 ssl http2;
 	server_name ${ODYSSEY_DOMAIN};
 
 	ssl_certificate /etc/letsencrypt/live/${ODYSSEY_DOMAIN}/fullchain.pem;
