@@ -149,6 +149,25 @@ describe("redirects and TLS", () => {
 		expect(text).toMatch(/listen 443 ssl http2;/);
 	});
 
+	// 2026-12-08 (TRA-909): track1.ciree.studio publishes an AAAA record, but the templates only listened on
+	// 0.0.0.0: `curl -6` got "Couldn't connect to server" and IPv6 clients fell back to IPv4 after a delay.
+	it("listens on every port in IPv4 and IPv6 alike, in each server block", () => {
+		for (const template of [bootstrap, final]) {
+			const blocks = stripComments(template)
+				.split(/^server \{/m)
+				.slice(1);
+			expect(blocks.length).toBeGreaterThan(0);
+			for (const block of blocks) {
+				const v4 = [...block.matchAll(/^\s*listen (\d+)( [^;]*)?;/gm)].map((m) => `${m[1]}${m[2] ?? ""}`);
+				const v6 = [...block.matchAll(/^\s*listen \[::\]:(\d+)( [^;]*)?;/gm)].map(
+					(m) => `${m[1]}${m[2] ?? ""}`,
+				);
+				expect(v4.length).toBeGreaterThan(0);
+				expect(v6).toEqual(v4);
+			}
+		}
+	});
+
 	it("redirects /labs/odyssey without its trailing slash to the page", () => {
 		// The prefix location needs the slash and alias does not add it: this was a 404 (review of PR #773).
 		expect(stripComments(final)).toMatch(/location = \/labs\/odyssey \{[^}]*return 301 \/labs\/odyssey\/;/);
@@ -188,18 +207,22 @@ describe("forbidden content", () => {
 		expect(stripComments(final).match(IPV4)).toEqual(["127.0.0.1"]);
 		expect(stripComments(bootstrap).match(IPV4)).toBeNull();
 		for (const template of [bootstrap, final]) {
-			expect(stripComments(template)).not.toMatch(/\[[0-9a-f:]*:[0-9a-f:]*\]/i);
+			// The IPv6 wildcard of `listen [::]:<port>` (TRA-909) is the one bracketed address allowed.
+			const withoutWildcardListens = stripComments(template).replace(/^\s*listen \[::\]:\d+[^;]*;/gm, "");
+			expect(withoutWildcardListens).not.toMatch(/\[[0-9a-f:]*:[0-9a-f:]*\]/i);
 		}
 	});
 
 	it("uses no port other than 80, 443 and the API port", () => {
 		for (const template of [bootstrap, final]) {
 			const text = stripComments(template);
-			for (const match of text.matchAll(/^\s*listen\s+(\d+)/gm)) {
+			for (const match of text.matchAll(/^\s*listen\s+(?:\[::\]:)?(\d+)/gm)) {
 				expect(["80", "443"]).toContain(match[1]);
 			}
-			// Any ":<port>" after a host must be the API port, never a variable or another literal.
-			for (const match of text.matchAll(/[\w.\]}]:(\$\{\w+\}|\d+)/g)) {
+			// Any ":<port>" after a host must be the API port, never a variable or another literal. The listen
+			// lines, checked just above, are left out: `[::]:80` is a listen address, not an upstream.
+			const withoutListens = text.replace(/^\s*listen [^;]*;/gm, "");
+			for (const match of withoutListens.matchAll(/[\w.\]}]:(\$\{\w+\}|\d+)/g)) {
 				expect(match[1]).toBe(API_PORT);
 			}
 		}
