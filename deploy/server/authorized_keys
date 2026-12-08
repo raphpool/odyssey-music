@@ -3,3 +3,5 @@
 #   1. his own key, the one he also selects in the Hetzner console;
 #   2. the new CI deploy key `odyssey-ci-deploy` (ed25519), whose private half is the DEPLOY_SSH_KEY secret.
 # While this file holds no key, provision-server.sh exits 2 before any ssh: writing it would lock everyone out.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDZdorz13ydauubnrLhSI7khNshCNAZhDxpyICGsS4t5 raphael-track1
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILSwVuiY2rMTOmqXOPjY/emNU9BkqMei2HH7H8AhY3J+ odyssey-ci-deploy 2026-12-08

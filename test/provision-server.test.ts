@@ -308,11 +308,27 @@ describe("provision-server.sh lock-out guard and local part", () => {
 		expect(noSsh(r.calls)).toBe(true);
 	});
 
-	it("exits 2 before any ssh with the committed file, which holds no key until TRA-881", () => {
-		const r = runScript(committedKeys, { AGENT_KEYS: RAPHAEL });
+	// 2026-12-08 (TRA-881): the committed file used to hold comments only and pinned this guard; it now holds the
+	// two real keys, so the guard runs on a header-only copy instead.
+	it("exits 2 before any ssh with a file that holds no key", () => {
+		const headerOnly = committedKeys
+			.split("\n")
+			.filter((line) => line.startsWith("#"))
+			.join("\n");
+		const r = runScript(`${headerOnly}\n`, { AGENT_KEYS: RAPHAEL });
 		expect(r.status).toBe(2);
 		expect(r.stderr).toContain("no public key");
 		expect(noSsh(r.calls)).toBe(true);
+	});
+
+	it("commits exactly two ed25519 public keys: Raphael's and the CI deploy key (TRA-881)", () => {
+		const keys = committedKeys.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
+		expect(keys).toHaveLength(2);
+		for (const key of keys) {
+			expect(key).toMatch(/^ssh-ed25519 AAAA[A-Za-z0-9+/]+={0,3} \S/);
+		}
+		expect(keys.map((key) => key.split(" ")[2])).toEqual(["raphael-track1", "odyssey-ci-deploy"]);
+		expect(committedKeys).not.toContain("PRIVATE KEY");
 	});
 
 	it("passes with one of the two keys loaded (the CI key never is), writes both keys, then gets 302", () => {
