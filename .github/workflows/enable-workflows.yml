@@ -1,10 +1,11 @@
 name: enable-workflows
 
-# TRA-784 (2026-11-17): the pull-request workflows were disabled by hand on 2026-11-01, when their former
-# runners went off. TRA-703 and TRA-705 moved them to hosted runners, but nothing turned them back on, so no
-# Swift had been compiled for the whole v1. The agent's GitHub tools cannot enable a workflow, and Raphael asked
-# for it to go through Actions: a new workflow file is active as soon as it lands on main, and a GITHUB_TOKEN
-# with `actions: write` may call the enable endpoint. Merging this file is enough to run it once.
+# TRA-784 (2026-11-17): the pull-request workflows were disabled by hand on 2026-11-01 (corrected 2026-12-02,
+# TRA-905: their former runners had not gone off, they stayed online until 2026-12-01). TRA-703 and TRA-705
+# moved them to hosted runners, but nothing turned them back on, so no Swift had been compiled for the whole v1.
+# The agent's GitHub tools cannot enable a workflow, and Raphael asked for it to go through Actions: a new
+# workflow file is active as soon as it lands on main, and a GITHUB_TOKEN with `actions: write` may call the
+# enable endpoint. Merging this file is enough to run it once.
 # TRA-870 (2026-11-30): pull-cache, sync-genre-cache and top-up-genres moved to hosted runners and join the list.
 # deploy.yml is NOT listed: it stays disabled until the switch to the new server (plan 4.5), and nothing else
 # may turn it back on before that.
