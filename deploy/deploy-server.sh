@@ -68,6 +68,11 @@ echo "==> Rsyncing source to $SERVER:/opt/odyssey-music  (branch=$BRANCH sha=$SH
 # IMPORTANT: --exclude='cache' so we don't delete nodes the server has materialized
 # via JIT since the last deploy. The repo `cache/` and the server `cache/` evolve
 # independently; both write atomically and share the same schema.
+# 2026-12-08 (TRA-910): .env is ignored by git but was not excluded here, so a deploy from a checkout holding
+# one shipped the API keys to /opt/odyssey-music/.env with the local mode (often 644). The only secrets file is
+# /etc/odyssey-music.env (0600, written by deploy/bootstrap-env.sh). `hide`, not --exclude: an --exclude also protects
+# the receiver's copy from --delete, so a .env shipped by an earlier deploy would have stayed forever; a hide rule
+# only filters the sender, and --delete then removes that leftover (review of PR #784).
 rsync -az --delete \
   --exclude='.git' \
   --exclude='node_modules' \
@@ -75,6 +80,8 @@ rsync -az --delete \
   --exclude='dist' \
   --exclude='cache' \
   --exclude='mobile-state' \
+  --filter='hide .env' \
+  --filter='hide .env.*' \
   "$REPO_ROOT/" "$SERVER:/opt/odyssey-music/"
 
 # Seed cache only if the server has none (first deploy).
