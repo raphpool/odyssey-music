@@ -3,8 +3,9 @@ set -euo pipefail
 # Service layer of the Odyssey web server (TRA-878): state directories, /root/.ssh/authorized_keys, the nginx site
 # rendered from deploy/nginx/*.conf.tmpl and its Let's Encrypt certificate. OS layer: deploy/server/cloud-init.yaml;
 # the service: deploy/deploy-server.sh, which never touches nginx or certificates. Replaying it changes nothing.
-# Usage: ODYSSEY_TARGET_FILE=deploy/target.next.env bash deploy/provision-server.sh [--tls-staging]
+# Usage: ODYSSEY_TARGET_FILE=<target file of a new server> bash deploy/provision-server.sh [--tls-staging]
 #        bash deploy/provision-server.sh --current-target [--tls-staging]   # the host of deploy/target.env
+# (TRA-881 provisioned track1.ciree.studio through deploy/target.next.env, removed by the switch TRA-887.)
 # Env: ODYSSEY_TARGET_FILE, SERVER/PUBLIC_ORIGIN/TARGET (overrides, see deploy/target.sh), TLS_EMAIL (Let's Encrypt
 #      account address, first certificate only).
 # Exits 2 before any change on a bad target, when no key of deploy/server/authorized_keys is in the ssh agent
@@ -33,7 +34,7 @@ done
 # dropped its keys (review of PR #780, 2026-12-07). Aiming at it takes an explicit flag, like --allow-non-main.
 if [[ -z "${ODYSSEY_TARGET_FILE:-}" && $CURRENT_TARGET -eq 0 ]]; then
 	echo "ERROR: no ODYSSEY_TARGET_FILE: this would provision deploy/target.env, the production in service." >&2
-	echo "       Set ODYSSEY_TARGET_FILE=deploy/target.next.env, or pass --current-target to mean that host." >&2
+	echo "       Set ODYSSEY_TARGET_FILE to the target file of a new server, or pass --current-target." >&2
 	exit 2
 fi
 
