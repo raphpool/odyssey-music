@@ -3,3 +3,9 @@
 #   1. his own key, the one he also selects in the Hetzner console;
 #   2. the new CI deploy key `odyssey-ci-deploy` (ed25519), whose private half is the DEPLOY_SSH_KEY secret.
 # While this file holds no key, provision-server.sh exits 2 before any ssh: writing it would lock everyone out.
+# Setting DEPLOY_SSH_KEY to this new key (2026-12-08) breaks no deploy of the old server: its previous value was
+# already gone (the deploy dispatch of 2026-11-30 failed at "Set up SSH" on an empty key) and nobody holds a key to
+# 46.101.167.241, so no workflow could reach it. deploy.yml stays frozen behind vars.DEPLOY_ENABLED until
+# deploy/target.env names this server (TRA-887); pull-cache and sync-genre-cache only run on dispatch.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDZdorz13ydauubnrLhSI7khNshCNAZhDxpyICGsS4t5 raphael-track1
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILSwVuiY2rMTOmqXOPjY/emNU9BkqMei2HH7H8AhY3J+ odyssey-ci-deploy 2026-12-08
