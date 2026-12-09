@@ -69,6 +69,38 @@ describe("deploy-server.sh source rsync", () => {
 		expect(existsSync(join(dst, "cache/nodes/kept.json"))).toBe(true);
 	});
 
+	// 2026-12-09 (TRA-911): run from the usual checkout, the script would have shipped .claude/worktrees (14 GB of
+	// repository copies, ignored by .git/info/exclude only, so the dirty guard never sees it) to a 40 GB disk.
+	it("never copies .claude/ to the server, and still copies the code", () => {
+		const src = tmp("deploy-rsync-src-");
+		const dst = tmp("deploy-rsync-dst-");
+		mkdirSync(join(src, "src"), { recursive: true });
+		writeFileSync(join(src, "src/server.ts"), "export {};\n");
+		mkdirSync(join(src, ".claude/worktrees/x/src"), { recursive: true });
+		writeFileSync(join(src, ".claude/worktrees/x/src/a.ts"), "export {};\n");
+		writeFileSync(join(src, ".claude/settings.json"), "{}\n");
+
+		const r = runRsync(src, dst);
+		expect(r.status, r.stderr).toBe(0);
+		expect(existsSync(join(dst, "src/server.ts"))).toBe(true);
+		expect(existsSync(join(dst, ".claude"))).toBe(false);
+	});
+
+	it("removes a .claude/ left on the server by an earlier deploy, but keeps the server cache", () => {
+		const src = tmp("deploy-rsync-src-");
+		const dst = tmp("deploy-rsync-dst-");
+		mkdirSync(join(src, ".claude/worktrees"), { recursive: true });
+		mkdirSync(join(dst, ".claude/worktrees/old"), { recursive: true });
+		writeFileSync(join(dst, ".claude/worktrees/old/a.ts"), "export {};\n");
+		mkdirSync(join(dst, "cache/nodes"), { recursive: true });
+		writeFileSync(join(dst, "cache/nodes/kept.json"), "{}\n");
+
+		const r = runRsync(src, dst);
+		expect(r.status, r.stderr).toBe(0);
+		expect(existsSync(join(dst, ".claude"))).toBe(false);
+		expect(existsSync(join(dst, "cache/nodes/kept.json"))).toBe(true);
+	});
+
 	it("keeps the existing excludes", () => {
 		expect(sourceRsyncExcludes()).toEqual(
 			expect.arrayContaining([
