@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { removeTmpDirsAfterEach, tmp } from "./helpers/pull-cache.js";
@@ -43,13 +43,35 @@ describe("deploy/target.env", () => {
 			.split("\n")
 			.filter((l) => l !== "" && !l.startsWith("#"));
 		expect(lines).toEqual([
-			"ODYSSEY_SSH_TARGET=root@46.101.167.241",
-			"ODYSSEY_PUBLIC_ORIGIN=https://dropcliffs.com",
-			"ODYSSEY_WEB_ROOT=/opt/dropcliffs/labs/odyssey",
+			"ODYSSEY_SSH_TARGET=root@2.31.165.114",
+			"ODYSSEY_PUBLIC_ORIGIN=https://track1.ciree.studio",
+			"ODYSSEY_WEB_ROOT=/var/www/odyssey/labs/odyssey",
 		]);
 		const r = sh(LOAD);
 		expect(r.status, r.stderr).toBe(0);
-		expect(r.stdout.trim()).toBe("root@46.101.167.241|https://dropcliffs.com|/opt/dropcliffs/labs/odyssey");
+		expect(r.stdout.trim()).toBe(
+			"root@2.31.165.114|https://track1.ciree.studio|/var/www/odyssey/labs/odyssey",
+		);
+	});
+
+	// TRA-887: the switch leaves a single target; a stale next-server file would let a script aim at a host
+	// the repository no longer describes.
+	it("is the only target file: deploy/target.next.env is gone", () => {
+		expect(existsSync(resolve("deploy/target.next.env"))).toBe(false);
+	});
+
+	// TRA-887: no file under deploy/ names the previous host any more, comments included.
+	it("no file under deploy/ names the previous host", () => {
+		const files = readdirSync(resolve("deploy"), { recursive: true, withFileTypes: true })
+			.filter((e) => e.isFile())
+			.map((e) => join(e.parentPath, e.name));
+		expect(files.length).toBeGreaterThan(5);
+		for (const file of files) {
+			const text = readFileSync(file, "utf8");
+			for (const literal of ["46.101.167.241", "dropcliffs.com", "/opt/dropcliffs"]) {
+				expect(text, `${file} still contains ${literal}`).not.toContain(literal);
+			}
+		}
 	});
 });
 
