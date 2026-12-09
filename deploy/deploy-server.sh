@@ -73,6 +73,9 @@ echo "==> Rsyncing source to $SERVER:/opt/odyssey-music  (branch=$BRANCH sha=$SH
 # /etc/odyssey-music.env (0600, written by deploy/bootstrap-env.sh). `hide`, not --exclude: an --exclude also protects
 # the receiver's copy from --delete, so a .env shipped by an earlier deploy would have stayed forever; a hide rule
 # only filters the sender, and --delete then removes that leftover (review of PR #784).
+# 2026-12-09 (TRA-911): the dirty guard above only sees tracked files, so a deploy from the usual checkout would
+# have shipped .claude/worktrees (14 GB of repository copies, ignored by .git/info/exclude) to a 40 GB disk. Agent
+# settings and worktrees never belong on the server; `hide` again, so --delete clears any earlier copy.
 rsync -az --delete \
   --exclude='.git' \
   --exclude='node_modules' \
@@ -82,6 +85,7 @@ rsync -az --delete \
   --exclude='mobile-state' \
   --filter='hide .env' \
   --filter='hide .env.*' \
+  --filter='hide /.claude/' \
   "$REPO_ROOT/" "$SERVER:/opt/odyssey-music/"
 
 # Seed cache only if the server has none (first deploy).
